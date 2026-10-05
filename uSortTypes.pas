@@ -227,6 +227,9 @@ type
       implementation section (MMX's Ctrl+Alt+I, pure-alphabetical). }
     SyncImpl: Boolean;
     ImplClassOrder: TImplClassOrder;
+    { --in-place: write the result back over the input file itself
+      (only when it actually changes) instead of to a suffixed copy. }
+    InPlace: Boolean;
   end;
 
   TProcessLogKind = (lkInfo, lkWarning, lkError);
@@ -521,6 +524,7 @@ begin
   Result.SortRecordFields := False;
   Result.SyncImpl := False;
   Result.ImplClassOrder := icoInterface;
+  Result.InPlace := False;
 end;
 
 function VisibilityKeyword(const AVisibility: TVisibilityKind): UnicodeString;

@@ -13,7 +13,12 @@
                          visibility section as one flat list.
     --suffix=TEXT        Output filename suffix, inserted before the
                          extension. Default: _sorted
-                         (input.pas -> input_sorted.pas)
+                         (input.pas -> input_sorted.pas). Must not be
+                         empty: overwriting the input is --in-place.
+    --in-place           Write the result back over each input file
+                         itself (only when it changes), instead of to
+                         a suffixed copy. Cannot be combined with
+                         --suffix.
     --threads=N          Maximum number of files to sort in parallel.
                          Default: 4
     --dry-run            Parse and sort as usual but do not write any
@@ -77,7 +82,7 @@
   Each input file is read, its class/record members are alphabetized
   per-visibility-section (with constructors first and destructors
   last), and the result is written to a new file -- the original is
-  never modified. Constructs this version does not confidently support
+  not modified unless --in-place is given. Constructs this version does not confidently support
   (nested types, nested regions, nested conditional-compilation
   directives, a conditional block guarding more than one member,
   variant "case" records, COM-style interface types) are left
@@ -171,12 +176,6 @@ begin
   CachedVersion := Result;
 end;
 
-procedure PrintVersion;
-begin
-  WriteLn(AppName + ' ' + AppVersion);
-  PrintLicenseSummary;
-end;
-
 { Returns True if AArg contains a wildcard character ("*" or "?"). }
 function HasWildcard(const AArg: UnicodeString): Boolean;
 var
@@ -189,6 +188,12 @@ begin
       Result := True;
       Exit;
     end;
+end;
+
+procedure PrintVersion;
+begin
+  WriteLn(AppName + ' ' + AppVersion);
+  PrintLicenseSummary;
 end;
 
 { Compares two file names (or paths) the way the host filesystem does:
@@ -358,7 +363,6 @@ begin
     WriteLn(UTF8Encode('Warning: pattern "' + APattern + '" matched no files -- skipped.'));
 end;
 
-
 { True for any of the usual ways of asking a console tool for help. The
   "/?" and "/h" forms are what Windows users tend to type. }
 function IsHelpArg(const AArg: UnicodeString): Boolean;
@@ -394,24 +398,6 @@ begin
   Result.DecimalSeparator := '.';
 end;
 
-{ The current local time with its offset from UTC:
-  "2026-10-02 14:05:09 +02:00". }
-function TimestampNow: string;
-var
-  Offset: Integer = 0;
-  Sign: string = '+';
-begin
-  { GetLocalTimeOffset is UTC minus local time, in minutes. }
-  Offset := -GetLocalTimeOffset;
-  if Offset < 0 then
-  begin
-    Sign := '-';
-    Offset := -Offset;
-  end;
-  Result := FormatDateTime('yyyy-mm-dd hh:nn:ss', Now, LogFormatSettings) + ' ' + Sign
-    + Format('%.2d:%.2d', [Offset div 60, Offset mod 60]);
-end;
-
 { "2.4 s" under a minute, otherwise "h:mm:ss". }
 function FormatElapsed(AMilliseconds: QWord): string;
 var
@@ -435,6 +421,197 @@ begin
   else
     Result := False;
   end;
+end;
+
+function ParseOptions(out AInputFiles: TStringArray): TSortOptions;
+var
+  I: Integer = 0;
+  Arg: UnicodeString = '';
+  N: Integer = 0;
+  RawArgs: TStringArray;
+  RawN: Integer = 0;
+  Recursive: Boolean = False;
+  SuffixGiven: Boolean = False;
+begin
+  Result := DefaultSortOptions;
+  AInputFiles := Default(TStringArray);
+  RawArgs := Default(TStringArray);
+  RawN := 0;
+  for I := 1 to ParamCount do
+  begin
+    Arg := UnicodeString(ParamStr(I));
+    if IsHelpArg(Arg) then
+    begin
+      { Help wins over everything else on the line: print it and stop,
+        without touching any file. }
+      PrintUsage;
+      Halt(0);
+    end
+    else if Arg = '--version' then
+    begin
+      PrintVersion;
+      Halt(0);
+    end
+    else if Arg = '--license' then
+    begin
+      PrintLicense;
+      Halt(0);
+    end
+    else if (Arg = '--recursive') or (Arg = '-r') then
+      Recursive := True
+    else if Arg = '--flatten-regions' then
+      Result.FlattenRegions := True
+    else if Arg = '--dry-run' then
+      Result.DryRun := True
+    else if Arg = '--diff' then
+      Result.ShowDiff := True
+    else if Arg = '--sync-impl' then
+      Result.SyncImpl := True
+    else if Arg = '--sort-record-fields' then
+      Result.SortRecordFields := True
+    else if Arg = '--impl-class-order=interface' then
+      Result.ImplClassOrder := icoInterface
+    else if Arg = '--impl-class-order=appearance' then
+      Result.ImplClassOrder := icoAppearance
+    else if Arg = '--in-place' then
+      Result.InPlace := True
+    else if Copy(Arg, 1, 9) = '--suffix=' then
+    begin
+      Result.OutputSuffix := Copy(Arg, 10, Length(Arg) - 9);
+      SuffixGiven := True;
+      { An empty suffix would name the input file itself as the output.
+        Overwriting originals is what --in-place is for: it says so on
+        the command line, and only rewrites files that change. }
+      if Result.OutputSuffix = '' then
+      begin
+        WriteLn('--suffix= needs some text; to sort files in place, use --in-place '
+          + 'instead -- run "pasmembersort --help" for usage.');
+        Halt(1);
+      end;
+    end
+    else if Copy(Arg, 1, 10) = '--threads=' then
+      Result.MaxThreads := StrToIntDef(string(Copy(Arg, 11, Length(Arg) - 10)), Result.MaxThreads)
+    else if Copy(Arg, 1, 2) = '--' then
+    begin
+      WriteLn(UTF8Encode('Unknown option "' + Arg + '" -- run "pasmembersort --help" for usage.'));
+      Halt(1);
+    end
+    else
+    begin
+      SetLength(RawArgs, RawN + 1);
+      RawArgs[RawN] := Arg;
+      Inc(RawN);
+    end;
+  end;
+  if Result.MaxThreads < 1 then
+    Result.MaxThreads := 1;
+  if Result.InPlace and SuffixGiven then
+  begin
+    WriteLn('--in-place and --suffix cannot be used together: --in-place writes back '
+      + 'to the input file itself -- run "pasmembersort --help" for usage.');
+    Halt(1);
+  end;
+  { Wildcard expansion happens after every flag is parsed (so --suffix
+    and --recursive apply regardless of where they appear on the line)
+    and after all raw positional arguments are collected, so N below
+    only ever grows. }
+  N := 0;
+  SeenFiles := TStringList.Create;
+  try
+    { Keys are already case-folded where needed, so compare exactly. }
+    SeenFiles.CaseSensitive := True;
+    SeenFiles.Sorted := True;
+    for I := 0 to RawN - 1 do
+    begin
+      if HasWildcard(RawArgs[I]) then
+        ExpandWildcardArg(RawArgs[I], Result.OutputSuffix, Recursive, AInputFiles, N)
+      else
+        { A plain filename (no wildcard characters) is always passed
+          through as-is, even if it does not exist -- that failure
+          surfaces later as a normal per-file read error, exactly as it
+          always has, rather than being treated as a zero-match wildcard
+          pattern here. }
+        AddInputFile(RawArgs[I], AInputFiles, N);
+    end;
+  finally
+    FreeAndNil(SeenFiles);
+  end;
+  { AddInputFile grows the array by doubling; trim the spare capacity. }
+  SetLength(AInputFiles, N);
+end;
+
+procedure PrintLog(const AFileName: UnicodeString; const ALog: TProcessLogArray);
+var
+  I: Integer = 0;
+  Prefix: string = '';
+begin
+  for I := 0 to High(ALog) do
+  begin
+    case ALog[I].Kind of
+      lkError: Prefix := '  [error] ';
+      lkWarning: Prefix := '  [note]  ';
+    else
+      Prefix := '  [info]  ';
+    end;
+    WriteLn(UTF8Encode(Prefix + string(ALog[I].Message)));
+  end;
+end;
+
+procedure PrintUsage;
+begin
+  WriteLn('pasmembersort ' + AppVersion + ' -- alphabetizes class/record/object members and');
+  WriteLn('implementation-section routines in Object Pascal units, MMX Code Explorer-style.');
+  WriteLn('');
+  WriteLn('Usage: pasmembersort [options] file1.pas [file2.pas ...]');
+  WriteLn('       pasmembersort --help | --version | --license');
+  WriteLn('');
+  WriteLn('By default originals are never modified: each result is written next to its');
+  WriteLn('input with a suffix (uWidget.pas -> uWidget_sorted.pas). With --in-place it');
+  WriteLn('replaces the input instead (only if anything changed). Either way it is only');
+  WriteLn('written after verifying that it holds exactly the same code, comments and');
+  WriteLn('directives, merely rearranged.');
+  WriteLn('Anything that cannot be reordered safely is left as written and reported.');
+  WriteLn('');
+  WriteLn('Input files may use wildcards ("*.pas"); a pattern matching nothing prints a');
+  WriteLn('warning and is skipped rather than aborting the whole run. Matches already');
+  WriteLn('ending in the suffix (previous outputs) are skipped. On Linux/macOS, quote a');
+  WriteLn('pattern used with -r ("src/*.pas") so the shell does not expand it first.');
+  WriteLn('');
+  WriteLn('Options:');
+  WriteLn('  --dry-run             Report what would change; write nothing.');
+  WriteLn('  --diff                Like --dry-run, and also print a diff per file.');
+  WriteLn('  -r, --recursive       Match wildcard patterns in subdirectories too.');
+  WriteLn('  --sync-impl           Also gather each class''s scattered method bodies');
+  WriteLn('                        together in the implementation section (only where');
+  WriteLn('                        provably safe; never across a region, a state-');
+  WriteLn('                        changing directive, or a declaration the method uses).');
+  WriteLn('  --impl-class-order=interface|appearance');
+  WriteLn('                        Order of class groups for --sync-impl: by the type');
+  WriteLn('                        declarations (default) or by first appearance.');
+  WriteLn('  --sort-record-fields  Also alphabetize record/object fields. Off by default:');
+  WriteLn('                        a record''s field order is its memory layout.');
+  WriteLn('  --flatten-regions     Ignore {$REGION} grouping inside type bodies.');
+  WriteLn('  --suffix=TEXT         Output filename suffix (default: _sorted).');
+  WriteLn('  --in-place            Overwrite each input file with its sorted version');
+  WriteLn('                        (only files that change). Not with --suffix.');
+  WriteLn('  --threads=N           Max files sorted in parallel (default: 4).');
+  WriteLn('  --version             Show the version and a short license notice, and exit.');
+  WriteLn('  --license             Show the full copyright and license notice, and exit.');
+  WriteLn('  --help, -h, -?, /?    Show this help. Running with no arguments does too.');
+  WriteLn('');
+  WriteLn('Examples:');
+  WriteLn('  pasmembersort --dry-run *.pas            See what would change.');
+  WriteLn('  pasmembersort --sync-impl --diff uMain.pas');
+  WriteLn('                                           Preview gathering one unit.');
+  WriteLn('  pasmembersort --sync-impl *.pas          Write *_sorted.pas files.');
+  WriteLn('  pasmembersort --sync-impl --in-place uMain.pas');
+  WriteLn('                                           Sort uMain.pas itself.');
+  WriteLn('  pasmembersort -r --dry-run "src/*.pas"   Whole source tree, preview only.');
+  WriteLn('');
+  WriteLn('Exit code: 0 on success, 1 if any file failed or the arguments were invalid.');
+  WriteLn('See README.md for the full rules.');
+  WriteLn('');
+  PrintHelpFooter;
 end;
 
 { AArg roughly as one would type it: in double quotes if it is empty or
@@ -512,6 +689,29 @@ begin
   end;
 end;
 
+{ The current local time with its offset from UTC:
+  "2026-10-02 14:05:09 +02:00". }
+function TimestampNow: string;
+var
+  Offset: Integer = 0;
+  Sign: string = '+';
+begin
+  { GetLocalTimeOffset is UTC minus local time, in minutes. }
+  Offset := -GetLocalTimeOffset;
+  if Offset < 0 then
+  begin
+    Sign := '-';
+    Offset := -Offset;
+  end;
+  Result := FormatDateTime('yyyy-mm-dd hh:nn:ss', Now, LogFormatSettings) + ' ' + Sign
+    + Format('%.2d:%.2d', [Offset div 60, Offset mod 60]);
+end;
+
+procedure PrintRunFooter;
+begin
+  WriteLn('Finished:  ' + TimestampNow + ' (' + FormatElapsed(GetTickCount64 - RunStartTick) + ')');
+end;
+
 procedure PrintRunHeader(const ABuildStamp: string);
 var
   Build: string = '';
@@ -526,175 +726,6 @@ begin
   WriteLn(UTF8Encode('Directory: ' + UnicodeString(GetCurrentDir)));
   WriteLn('Started:   ' + TimestampNow);
   WriteLn('');
-end;
-
-procedure PrintRunFooter;
-begin
-  WriteLn('Finished:  ' + TimestampNow + ' (' + FormatElapsed(GetTickCount64 - RunStartTick) + ')');
-end;
-
-function ParseOptions(out AInputFiles: TStringArray): TSortOptions;
-var
-  I: Integer = 0;
-  Arg: UnicodeString = '';
-  N: Integer = 0;
-  RawArgs: TStringArray;
-  RawN: Integer = 0;
-  Recursive: Boolean = False;
-begin
-  Result := DefaultSortOptions;
-  AInputFiles := Default(TStringArray);
-  RawArgs := Default(TStringArray);
-  RawN := 0;
-  for I := 1 to ParamCount do
-  begin
-    Arg := UnicodeString(ParamStr(I));
-    if IsHelpArg(Arg) then
-    begin
-      { Help wins over everything else on the line: print it and stop,
-        without touching any file. }
-      PrintUsage;
-      Halt(0);
-    end
-    else if Arg = '--version' then
-    begin
-      PrintVersion;
-      Halt(0);
-    end
-    else if Arg = '--license' then
-    begin
-      PrintLicense;
-      Halt(0);
-    end
-    else if (Arg = '--recursive') or (Arg = '-r') then
-      Recursive := True
-    else if Arg = '--flatten-regions' then
-      Result.FlattenRegions := True
-    else if Arg = '--dry-run' then
-      Result.DryRun := True
-    else if Arg = '--diff' then
-      Result.ShowDiff := True
-    else if Arg = '--sync-impl' then
-      Result.SyncImpl := True
-    else if Arg = '--sort-record-fields' then
-      Result.SortRecordFields := True
-    else if Arg = '--impl-class-order=interface' then
-      Result.ImplClassOrder := icoInterface
-    else if Arg = '--impl-class-order=appearance' then
-      Result.ImplClassOrder := icoAppearance
-    else if Copy(Arg, 1, 9) = '--suffix=' then
-      Result.OutputSuffix := Copy(Arg, 10, Length(Arg) - 9)
-    else if Copy(Arg, 1, 10) = '--threads=' then
-      Result.MaxThreads := StrToIntDef(string(Copy(Arg, 11, Length(Arg) - 10)), Result.MaxThreads)
-    else if Copy(Arg, 1, 2) = '--' then
-    begin
-      WriteLn(UTF8Encode('Unknown option "' + Arg + '" -- run "pasmembersort --help" for usage.'));
-      Halt(1);
-    end
-    else
-    begin
-      SetLength(RawArgs, RawN + 1);
-      RawArgs[RawN] := Arg;
-      Inc(RawN);
-    end;
-  end;
-  if Result.MaxThreads < 1 then
-    Result.MaxThreads := 1;
-  { Wildcard expansion happens after every flag is parsed (so --suffix
-    and --recursive apply regardless of where they appear on the line)
-    and after all raw positional arguments are collected, so N below
-    only ever grows. }
-  N := 0;
-  SeenFiles := TStringList.Create;
-  try
-    { Keys are already case-folded where needed, so compare exactly. }
-    SeenFiles.CaseSensitive := True;
-    SeenFiles.Sorted := True;
-    for I := 0 to RawN - 1 do
-    begin
-      if HasWildcard(RawArgs[I]) then
-        ExpandWildcardArg(RawArgs[I], Result.OutputSuffix, Recursive, AInputFiles, N)
-      else
-        { A plain filename (no wildcard characters) is always passed
-          through as-is, even if it does not exist -- that failure
-          surfaces later as a normal per-file read error, exactly as it
-          always has, rather than being treated as a zero-match wildcard
-          pattern here. }
-        AddInputFile(RawArgs[I], AInputFiles, N);
-    end;
-  finally
-    FreeAndNil(SeenFiles);
-  end;
-  { AddInputFile grows the array by doubling; trim the spare capacity. }
-  SetLength(AInputFiles, N);
-end;
-
-procedure PrintUsage;
-begin
-  WriteLn('pasmembersort ' + AppVersion + ' -- alphabetizes class/record/object members and');
-  WriteLn('implementation-section routines in Object Pascal units, MMX Code Explorer-style.');
-  WriteLn('');
-  WriteLn('Usage: pasmembersort [options] file1.pas [file2.pas ...]');
-  WriteLn('       pasmembersort --help | --version | --license');
-  WriteLn('');
-  WriteLn('Originals are never modified: each result is written next to its input with');
-  WriteLn('a suffix (uWidget.pas -> uWidget_sorted.pas), and only after verifying that it');
-  WriteLn('holds exactly the same code, comments and directives, merely rearranged.');
-  WriteLn('Anything that cannot be reordered safely is left as written and reported.');
-  WriteLn('');
-  WriteLn('Input files may use wildcards ("*.pas"); a pattern matching nothing prints a');
-  WriteLn('warning and is skipped rather than aborting the whole run. Matches already');
-  WriteLn('ending in the suffix (previous outputs) are skipped. On Linux/macOS, quote a');
-  WriteLn('pattern used with -r ("src/*.pas") so the shell does not expand it first.');
-  WriteLn('');
-  WriteLn('Options:');
-  WriteLn('  --dry-run             Report what would change; write nothing.');
-  WriteLn('  --diff                Like --dry-run, and also print a diff per file.');
-  WriteLn('  -r, --recursive       Match wildcard patterns in subdirectories too.');
-  WriteLn('  --sync-impl           Also gather each class''s scattered method bodies');
-  WriteLn('                        together in the implementation section (only where');
-  WriteLn('                        provably safe; never across a region, a state-');
-  WriteLn('                        changing directive, or a declaration the method uses).');
-  WriteLn('  --impl-class-order=interface|appearance');
-  WriteLn('                        Order of class groups for --sync-impl: by the type');
-  WriteLn('                        declarations (default) or by first appearance.');
-  WriteLn('  --sort-record-fields  Also alphabetize record/object fields. Off by default:');
-  WriteLn('                        a record''s field order is its memory layout.');
-  WriteLn('  --flatten-regions     Ignore {$REGION} grouping inside type bodies.');
-  WriteLn('  --suffix=TEXT         Output filename suffix (default: _sorted).');
-  WriteLn('  --threads=N           Max files sorted in parallel (default: 4).');
-  WriteLn('  --version             Show the version and a short license notice, and exit.');
-  WriteLn('  --license             Show the full copyright and license notice, and exit.');
-  WriteLn('  --help, -h, -?, /?    Show this help. Running with no arguments does too.');
-  WriteLn('');
-  WriteLn('Examples:');
-  WriteLn('  pasmembersort --dry-run *.pas            See what would change.');
-  WriteLn('  pasmembersort --sync-impl --diff uMain.pas');
-  WriteLn('                                           Preview gathering one unit.');
-  WriteLn('  pasmembersort --sync-impl *.pas          Write *_sorted.pas files.');
-  WriteLn('  pasmembersort -r --dry-run "src/*.pas"   Whole source tree, preview only.');
-  WriteLn('');
-  WriteLn('Exit code: 0 on success, 1 if any file failed or the arguments were invalid.');
-  WriteLn('See README.md for the full rules.');
-  WriteLn('');
-  PrintHelpFooter;
-end;
-
-procedure PrintLog(const AFileName: UnicodeString; const ALog: TProcessLogArray);
-var
-  I: Integer = 0;
-  Prefix: string = '';
-begin
-  for I := 0 to High(ALog) do
-  begin
-    case ALog[I].Kind of
-      lkError: Prefix := '  [error] ';
-      lkWarning: Prefix := '  [note]  ';
-    else
-      Prefix := '  [info]  ';
-    end;
-    WriteLn(UTF8Encode(Prefix + string(ALog[I].Message)));
-  end;
 end;
 
 end.

@@ -1,2 +1,2 @@
-41e2e01cb09c4bc50d05c79bbbf4c8deef1a5ed0c1144f17f47b539c46f72c4f  pasmembersort-1.0.0.6-x86_64.AppImage
-e671950c1ebc3ce9f73d728e59f108b29a76ced6df6381c1ceea9c99c25c6f3f  pasmembersort-1.0.0.6-win64.zip
+931c0e7c1d9bdf0794f052dc051019d1764eed3ae5ed6a756ef20d0a63c5b10b  pasmembersort-1.0.0.6-x86_64.AppImage
+4081881c3229056d2eb86c7a7b6d950605291d1c58471a0ad2409aabc2794f44  pasmembersort-1.0.0.6-win64.zip

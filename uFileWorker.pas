@@ -13,6 +13,13 @@
   in input order as soon as it is Done; a pool thread never touches a
   job again after marking it Done, so that is safe at any moment.
 
+  With --in-place, the result replaces the input file itself -- but only
+  when sorting actually changes it, so an already-sorted file keeps its
+  timestamp and an editor that has it open sees nothing to reload. The
+  new content goes to a temporary file beside the original first, which
+  then takes the original's place, so a failed write (a full disk, say)
+  can never leave the original half-written.
+
   Before anything is written, every result is checked twice:
     1. uVerify confirms the output holds exactly the same tokens as the
        input (a pure rearrangement: nothing lost, nothing duplicated).
@@ -66,6 +73,7 @@ type
     FTypeBlocksSkipped: Integer;
     FTypeBlocksSorted: Integer;
     FWouldChange: Boolean;
+    FWritten: Boolean;
     function GetDone: Boolean;
 
   public
@@ -103,6 +111,10 @@ type
       never called and OutputFile/Success alone can't answer "did this
       file actually need sorting?". }
     property WouldChange: Boolean read FWouldChange;
+    { True if Run wrote a file: always the output file in the normal
+      mode, never with --dry-run/--diff, and with --in-place only when
+      the input file actually changed. }
+    property Written: Boolean read FWritten;
   end;
 
   TFileJobArray = array of TFileJob;
@@ -128,6 +140,11 @@ type
   end;
 
 implementation
+
+{$IFDEF UNIX}
+uses
+  BaseUnix;
+{$ENDIF}
 
 function BuildOutputFileName(const AInputFile, ASuffix: UnicodeString): UnicodeString;
 var
@@ -236,6 +253,70 @@ begin
   end;
 end;
 
+{ --in-place: writes AContent over AFileName without ever leaving it
+  half-written. The new content is written in full to a temporary file
+  in the same folder (WriteSourceFile builds the whole byte image before
+  creating it), which then takes the original's place:
+    * on Unix-like systems with one atomic rename, after giving the
+      temporary file the original's permission bits;
+    * on Windows, where a file cannot be renamed over an existing one,
+      by renaming the original aside first and restoring it if the
+      second rename fails.
+  A symbolic link on Unix is written through instead, so it stays a
+  link to the same file. On any failure the temporary file is removed,
+  the original is left as it was, and the exception is passed on (the
+  file is then reported as failed). }
+procedure ReplaceSourceFile(const AFileName, AContent: UnicodeString;
+  const AInfo: TFileEncodingInfo);
+var
+  TmpName: UnicodeString = '';
+  {$IFDEF UNIX}
+  Info: Stat;
+  {$ELSE}
+  BakName: UnicodeString = '';
+  {$ENDIF}
+begin
+  TmpName := CombinePath(UnicodeString(ExtractFileDir(string(AFileName))),
+    UnicodeString(ExtractFileName(string(AFileName))) + '.pasmembersort-tmp');
+  {$IFDEF UNIX}
+  Info := Default(Stat);
+  if (fpLStat(string(AFileName), Info) = 0) and fpS_ISLNK(Info.st_mode) then
+  begin
+    WriteSourceFile(AFileName, AContent, AInfo);
+    Exit;
+  end;
+  {$ENDIF}
+  try
+    WriteSourceFile(TmpName, AContent, AInfo);
+    {$IFDEF UNIX}
+    if fpStat(string(AFileName), Info) = 0 then
+      fpChmod(string(TmpName), Info.st_mode and &7777);
+    if fpRename(string(TmpName), string(AFileName)) <> 0 then
+      raise EInOutError.Create('Could not replace "' + string(AFileName) + '": '
+        + SysErrorMessage(fpGetErrno));
+    {$ELSE}
+    BakName := CombinePath(UnicodeString(ExtractFileDir(string(AFileName))),
+      UnicodeString(ExtractFileName(string(AFileName))) + '.pasmembersort-bak');
+    if FileExists(string(BakName)) then
+      DeleteFile(string(BakName));
+    if not RenameFile(string(AFileName), string(BakName)) then
+      raise EInOutError.Create('Could not replace "' + string(AFileName)
+        + '": it could not be renamed (is it open in another program?)');
+    if not RenameFile(string(TmpName), string(AFileName)) then
+    begin
+      RenameFile(string(BakName), string(AFileName));
+      raise EInOutError.Create('Could not replace "' + string(AFileName)
+        + '": the sorted copy could not be renamed into its place');
+    end;
+    DeleteFile(string(BakName));
+    {$ENDIF}
+  except
+    if FileExists(string(TmpName)) then
+      DeleteFile(string(TmpName));
+    raise;
+  end;
+end;
+
 { Splits AText (LF-only line endings, as produced by ReadSourceFile)
   into an array of lines with the line breaks stripped, for line-based
   diffing. A trailing empty "line" after a final LF is dropped so a
@@ -288,6 +369,7 @@ begin
   FImplRunsSorted := 0;
   FImplRoutinesGathered := 0;
   FWouldChange := False;
+  FWritten := False;
   FDiffText := '';
   FDone := 0;
 end;
@@ -338,7 +420,10 @@ begin
     FImplRunsSorted := Stats.ImplGroupsReordered;
     FImplRoutinesGathered := Stats.ImplRoutinesGathered;
     FWouldChange := NewSource <> Source;
-    FOutputFile := BuildOutputFileName(FInputFile, FOptions.OutputSuffix);
+    if FOptions.InPlace then
+      FOutputFile := FInputFile
+    else
+      FOutputFile := BuildOutputFileName(FInputFile, FOptions.OutputSuffix);
     if FWouldChange then
     begin
       if not VerifySameTokens(Source, NewSource, Problem) then
@@ -362,7 +447,18 @@ begin
       and rewriting all still run in full, since that's the only way to
       know whether -- and how -- the file would change. }
     if not (FOptions.DryRun or FOptions.ShowDiff) then
-      WriteSourceFile(FOutputFile, NewSource, EncInfo);
+    begin
+      if not FOptions.InPlace then
+      begin
+        WriteSourceFile(FOutputFile, NewSource, EncInfo);
+        FWritten := True;
+      end
+      else if FWouldChange then
+      begin
+        ReplaceSourceFile(FInputFile, NewSource, EncInfo);
+        FWritten := True;
+      end;
+    end;
     FSuccess := True;
   except
     on E: Exception do

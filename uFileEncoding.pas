@@ -67,6 +67,18 @@ procedure WriteSourceFile(const AFileName: UnicodeString; const AContent: Unicod
 
 implementation
 
+{ One character per byte, U+0000..U+00FF: the exact inverse of
+  EncodeLegacy8Bit, whatever code page the bytes were meant in. }
+function DecodeLegacy8Bit(const ABytes: TBytes): UnicodeString;
+var
+  I: Integer = 0;
+begin
+  Result := '';
+  SetLength(Result, Length(ABytes));
+  for I := 0 to High(ABytes) do
+    Result[I + 1] := WideChar(ABytes[I]);
+end;
+
 function DefaultEncodingInfo: TFileEncodingInfo;
 begin
   Result := Default(TFileEncodingInfo);
@@ -127,6 +139,98 @@ begin
     Result := eolCRLF
   else
     Result := eolLF;
+end;
+
+{ One byte per character. Every character of a legacy-8-bit file was
+  read as U+0000..U+00FF; anything above that can only have come from
+  text the tool added, and has no byte to go back to -- refuse rather
+  than write a substitute. }
+function EncodeLegacy8Bit(const AText: UnicodeString): TBytes;
+var
+  I: Integer = 0;
+begin
+  Result := nil;
+  SetLength(Result, Length(AText));
+  for I := 1 to Length(AText) do
+  begin
+    if Word(AText[I]) > $FF then
+      raise Exception.Create('the sorted text contains a character (U+'
+        + IntToHex(Word(AText[I]), 4) + ') that cannot be written back in the file''s '
+        + 'original 8-bit encoding; nothing was written');
+    Result[I - 1] := Byte(Word(AText[I]));
+  end;
+end;
+
+{ Encodes AText as UTF-8. A lone (unpaired) UTF-16 surrogate has no
+  UTF-8 form; rather than silently writing a substitute character, this
+  raises an exception so the file is reported and nothing is written. }
+function EncodeUtf8(const AText: UnicodeString): TBytes;
+var
+  I: Integer = 0;
+  Len: Integer = 0;
+  OutIdx: Integer = 0;
+  CP: Cardinal = 0;
+  W: Word = 0;
+  W2: Word = 0;
+begin
+  Result := nil;
+  Len := Length(AText);
+  { At most three bytes per UTF-16 code unit (a surrogate pair -- two
+    units -- needs four). }
+  SetLength(Result, Len * 3);
+  OutIdx := 0;
+  I := 1;
+  while I <= Len do
+  begin
+    W := Word(AText[I]);
+    if (W >= $D800) and (W <= $DBFF) then
+    begin
+      if I = Len then
+        raise Exception.Create('the sorted text contains an unpaired UTF-16 surrogate, '
+          + 'which cannot be written as UTF-8; nothing was written');
+      W2 := Word(AText[I + 1]);
+      if (W2 < $DC00) or (W2 > $DFFF) then
+        raise Exception.Create('the sorted text contains an unpaired UTF-16 surrogate, '
+          + 'which cannot be written as UTF-8; nothing was written');
+      CP := $10000 + ((Cardinal(W) - $D800) shl 10) + (Cardinal(W2) - $DC00);
+      Inc(I, 2);
+    end
+    else if (W >= $DC00) and (W <= $DFFF) then
+      raise Exception.Create('the sorted text contains an unpaired UTF-16 surrogate, '
+        + 'which cannot be written as UTF-8; nothing was written')
+    else
+    begin
+      CP := W;
+      Inc(I);
+    end;
+    if CP < $80 then
+    begin
+      Result[OutIdx] := Byte(CP);
+      Inc(OutIdx);
+    end
+    else if CP < $800 then
+    begin
+      Result[OutIdx] := Byte($C0 or (CP shr 6));
+      Result[OutIdx + 1] := Byte($80 or (CP and $3F));
+      Inc(OutIdx, 2);
+    end
+    else if CP < $10000 then
+    begin
+      Result[OutIdx] := Byte($E0 or (CP shr 12));
+      Result[OutIdx + 1] := Byte($80 or ((CP shr 6) and $3F));
+      Result[OutIdx + 2] := Byte($80 or (CP and $3F));
+      Inc(OutIdx, 3);
+    end
+    else
+    begin
+      Result[OutIdx] := Byte($F0 or (CP shr 18));
+      Result[OutIdx + 1] := Byte($80 or ((CP shr 12) and $3F));
+      Result[OutIdx + 2] := Byte($80 or ((CP shr 6) and $3F));
+      Result[OutIdx + 3] := Byte($80 or (CP and $3F));
+      Inc(OutIdx, 4);
+    end;
+  end;
+  SetLength(Result, OutIdx);
 end;
 
 function NormalizeToLF(const AText: UnicodeString): UnicodeString;
@@ -294,110 +398,6 @@ begin
   end;
   SetLength(AText, OutIdx);
   Result := True;
-end;
-
-{ One character per byte, U+0000..U+00FF: the exact inverse of
-  EncodeLegacy8Bit, whatever code page the bytes were meant in. }
-function DecodeLegacy8Bit(const ABytes: TBytes): UnicodeString;
-var
-  I: Integer = 0;
-begin
-  Result := '';
-  SetLength(Result, Length(ABytes));
-  for I := 0 to High(ABytes) do
-    Result[I + 1] := WideChar(ABytes[I]);
-end;
-
-{ Encodes AText as UTF-8. A lone (unpaired) UTF-16 surrogate has no
-  UTF-8 form; rather than silently writing a substitute character, this
-  raises an exception so the file is reported and nothing is written. }
-function EncodeUtf8(const AText: UnicodeString): TBytes;
-var
-  I: Integer = 0;
-  Len: Integer = 0;
-  OutIdx: Integer = 0;
-  CP: Cardinal = 0;
-  W: Word = 0;
-  W2: Word = 0;
-begin
-  Result := nil;
-  Len := Length(AText);
-  { At most three bytes per UTF-16 code unit (a surrogate pair -- two
-    units -- needs four). }
-  SetLength(Result, Len * 3);
-  OutIdx := 0;
-  I := 1;
-  while I <= Len do
-  begin
-    W := Word(AText[I]);
-    if (W >= $D800) and (W <= $DBFF) then
-    begin
-      if I = Len then
-        raise Exception.Create('the sorted text contains an unpaired UTF-16 surrogate, '
-          + 'which cannot be written as UTF-8; nothing was written');
-      W2 := Word(AText[I + 1]);
-      if (W2 < $DC00) or (W2 > $DFFF) then
-        raise Exception.Create('the sorted text contains an unpaired UTF-16 surrogate, '
-          + 'which cannot be written as UTF-8; nothing was written');
-      CP := $10000 + ((Cardinal(W) - $D800) shl 10) + (Cardinal(W2) - $DC00);
-      Inc(I, 2);
-    end
-    else if (W >= $DC00) and (W <= $DFFF) then
-      raise Exception.Create('the sorted text contains an unpaired UTF-16 surrogate, '
-        + 'which cannot be written as UTF-8; nothing was written')
-    else
-    begin
-      CP := W;
-      Inc(I);
-    end;
-    if CP < $80 then
-    begin
-      Result[OutIdx] := Byte(CP);
-      Inc(OutIdx);
-    end
-    else if CP < $800 then
-    begin
-      Result[OutIdx] := Byte($C0 or (CP shr 6));
-      Result[OutIdx + 1] := Byte($80 or (CP and $3F));
-      Inc(OutIdx, 2);
-    end
-    else if CP < $10000 then
-    begin
-      Result[OutIdx] := Byte($E0 or (CP shr 12));
-      Result[OutIdx + 1] := Byte($80 or ((CP shr 6) and $3F));
-      Result[OutIdx + 2] := Byte($80 or (CP and $3F));
-      Inc(OutIdx, 3);
-    end
-    else
-    begin
-      Result[OutIdx] := Byte($F0 or (CP shr 18));
-      Result[OutIdx + 1] := Byte($80 or ((CP shr 12) and $3F));
-      Result[OutIdx + 2] := Byte($80 or ((CP shr 6) and $3F));
-      Result[OutIdx + 3] := Byte($80 or (CP and $3F));
-      Inc(OutIdx, 4);
-    end;
-  end;
-  SetLength(Result, OutIdx);
-end;
-
-{ One byte per character. Every character of a legacy-8-bit file was
-  read as U+0000..U+00FF; anything above that can only have come from
-  text the tool added, and has no byte to go back to -- refuse rather
-  than write a substitute. }
-function EncodeLegacy8Bit(const AText: UnicodeString): TBytes;
-var
-  I: Integer = 0;
-begin
-  Result := nil;
-  SetLength(Result, Length(AText));
-  for I := 1 to Length(AText) do
-  begin
-    if Word(AText[I]) > $FF then
-      raise Exception.Create('the sorted text contains a character (U+'
-        + IntToHex(Word(AText[I]), 4) + ') that cannot be written back in the file''s '
-        + 'original 8-bit encoding; nothing was written');
-    Result[I - 1] := Byte(Word(AText[I]));
-  end;
 end;
 
 function ReadSourceFile(const AFileName: UnicodeString;

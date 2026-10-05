@@ -17,15 +17,16 @@
         <Loaded Value="True"/>
         <UsageCount Value="21"/>
         <EditorIndex Value="2"/>
-        <TopLine Value="357"/>
+        <TopLine Value="174"/>
         <CursorPos X="18" Y="174"/>
       </Unit>
       <Unit>
         <Filename Value="uFileEncoding.pas"/>
         <Loaded Value="True"/>
         <UsageCount Value="21"/>
+        <IsVisibleTab Value="True"/>
         <EditorIndex Value="5"/>
-        <TopLine Value="126"/>
+        <TopLine Value="127"/>
         <CursorPos X="15" Y="138"/>
       </Unit>
       <Unit>
@@ -44,7 +45,6 @@
         <Filename Value="uLicense.pas"/>
         <Loaded Value="True"/>
         <UsageCount Value="20"/>
-        <IsVisibleTab Value="True"/>
         <EditorIndex Value="4"/>
         <TopLine Value="59"/>
         <CursorPos X="48" Y="64"/>

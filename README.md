@@ -25,9 +25,11 @@ the Delphi compiler, and Delphi-only syntax -- attributes, inline
 variables, multi-line string literals -- may leave types or whole
 implementation sections unsorted. Delphi users already have MMX.
 
-The original file is never modified. Each input file is read, sorted,
-and written to a new file with a suffix inserted before the extension
-(`uWidget.pas` -> `uWidget_sorted.pas` by default). Re-running the tool
+By default the original file is never modified. Each input file is read,
+sorted, and written to a new file with a suffix inserted before the
+extension (`uWidget.pas` -> `uWidget_sorted.pas` by default). To sort a
+file where it is -- from an editor, say -- ask for it explicitly with
+`--in-place` (see [Sorting in place](#sorting-in-place)). Re-running the tool
 on the same input overwrites that same `_sorted` file again rather than
 piling up numbered copies (`uWidget_sorted_sorted.pas`, etc.) -- these
 outputs are expendable and regenerable, not something to keep
@@ -63,11 +65,11 @@ License, version 2 or (at your option) any later version -- see
 The current release, **1.0.0.5**, is in the [`releases/`](releases/)
 folder:
 
-| File                                   | For                               |
-| -------------------------------------- | --------------------------------- |
-| `pasmembersort-1.0.0.5-win64.zip`      | Windows x86-64                    |
-| `pasmembersort-1.0.0.5-x86_64.AppImage`| Linux x86-64                      |
-| `pasmembersort-1.0.0.5-SHA256SUMS.txt` | SHA-256 checksums of the two above |
+| File                                    | For                                |
+| --------------------------------------- | ---------------------------------- |
+| `pasmembersort-1.0.0.5-win64.zip`       | Windows x86-64                     |
+| `pasmembersort-1.0.0.5-x86_64.AppImage` | Linux x86-64                       |
+| `pasmembersort-1.0.0.5-SHA256SUMS.txt`  | SHA-256 checksums of the two above |
 
 **Windows:** unzip `pasmembersort.exe` anywhere (ideally a folder on your
 `PATH`) and run it from a command prompt. It is a single self-contained
@@ -168,6 +170,9 @@ Options:
   --sort-record-fields   Also alphabetize the fields of record/object
                          types (off by default -- see below).
   --suffix=TEXT          Output filename suffix (default: _sorted).
+                         Must not be empty -- see --in-place.
+  --in-place             Write each result back over its input file
+                         (only files that change). Not with --suffix.
   --threads=N            Max files sorted in parallel (default: 4).
   --dry-run              Report what would change; write nothing.
   --diff                 Like --dry-run, and also print a diff per file.
@@ -192,7 +197,8 @@ There is NO WARRANTY, to the extent permitted by law.
 
 The exit code is 0 on success (including `--help`, `--version` and
 `--license`), and 1 if any file failed or the arguments were invalid (an
-unknown option, or no input files left after wildcard expansion).
+unknown option, `--in-place` together with `--suffix`, an empty
+`--suffix=`, or no input files left after wildcard expansion).
 
 Every run (anything but `--help` / `--version` / `--license`) opens with
 a short header and closes with the finish time, so a saved log -- of a
@@ -251,18 +257,68 @@ its file (and every file before it) is done, and each file's results
 are released once printed -- so output appears as the run progresses
 and memory stays flat however many files there are.
 
+## Sorting in place
+
+`--in-place` writes the sorted result back over the input file itself,
+instead of to a `_sorted` copy:
+
+```
+pasmembersort --sync-impl --in-place uWidget.pas
+```
+
+- **Only files that change are rewritten.** An already-sorted file is
+  left untouched -- same bytes, same timestamp -- so an editor that has
+  it open has nothing to reload.
+- **The same safety net applies.** The result is verified (see below)
+  before anything is written; a file that fails the token check is
+  reported as FAILED and left exactly as it was.
+- **The original is never left half-written.** The new content is
+  written in full to a temporary file beside it
+  (`uWidget.pas.pasmembersort-tmp`), which then takes the original's
+  place -- on Linux/macOS in one atomic rename that keeps the file's
+  permissions; on Windows by renaming the original aside and restoring
+  it if the replacement fails. If the write fails (a full disk, say),
+  the original is untouched. A symbolic link stays a link: the file it
+  points to is updated.
+- `--dry-run` and `--diff` still write nothing.
+- `--in-place` cannot be combined with `--suffix`, and `--suffix=` with
+  no text is refused: overwriting originals is always asked for by name.
+
+There is no undo: commit to version control (or keep a copy) first. And
+as with any sorting, rebuild cleanly afterwards (see
+[What sorting does change](#what-sorting-does-change)).
+
 ## Using it from your editor or an AI agent
 
 pasmembersort is a plain command-line program, so it fits wherever you
 work: Lazarus, VS Code, Vim, or a build server with no editor at all.
 
 **Lazarus:** Tools -> Configure External Tools -> Add, with program
-`pasmembersort` and parameters `--sync-impl $EdFile()`. It then sorts the
-file in the active editor tab from the Tools menu.
+`pasmembersort` and parameters `--sync-impl $EdFile()`. It then writes a
+sorted copy of the file in the active editor tab (`umain.pas` ->
+`umain_sorted.pas`) from the Tools menu. To sort the file in the editor
+itself, use these parameters instead:
+
+```
+--sync-impl --in-place $EdFile()
+```
+
+**Save the file (Ctrl+S) before running the tool.** An external tool
+only sees what is on disk, so unsaved edits are not sorted -- and they
+then conflict with the sorted file: reloading it discards them, and
+keeping them and saving overwrites the sort. Lazarus offers to reload
+the file once it notices the change on disk; File -> Revert reloads it
+at once.
+
+`$EdFile()` passes the file name as the project (`.lpi`) records it. If
+the editor tab shows `uMain.pas` but the tool reports `umain.pas`, the
+`.lpi` has the old lowercase name: correct it there (or remove the unit
+from the project and add it again).
 
 **VS Code:** a task in `.vscode/tasks.json` previews the reordering of
-the file being edited (Terminal -> Run Task); a second task without
-`--diff` writes the `_sorted` file:
+the file being edited (Terminal -> Run Task); a second task with
+`--in-place` instead of `--diff` sorts the file itself (save it first;
+VS Code reloads it automatically when it has no unsaved changes):
 
 ```json
 {
@@ -274,12 +330,21 @@ the file being edited (Terminal -> Run Task); a second task without
       "command": "pasmembersort",
       "args": ["--sync-impl", "--diff", "${file}"],
       "problemMatcher": []
+    },
+    {
+      "label": "pasmembersort: sort this file in place",
+      "type": "process",
+      "command": "pasmembersort",
+      "args": ["--sync-impl", "--in-place", "${file}"],
+      "problemMatcher": []
     }
   ]
 }
 ```
 
-**Vim:** `:!pasmembersort --sync-impl --diff %`
+**Vim:** `:!pasmembersort --sync-impl --diff %` to preview, then
+`:w | !pasmembersort --sync-impl --in-place %` and `:e` to sort and
+reload.
 
 **AI coding agents** such as Claude Code work by running commands, so
 they can run pasmembersort themselves -- and reordering is better left to
@@ -289,8 +354,8 @@ that is not an exact rearrangement of its input (see the safety net
 below), and gives the same result every time. One line in your
 project's `CLAUDE.md` (or your agent's equivalent) makes it routine:
 
-> After editing `.pas` files, run `pasmembersort --sync-impl` on them and
-> review the `_sorted` output before replacing the originals.
+> After editing `.pas` files, run `pasmembersort --sync-impl --in-place`
+> on them, and review the change with `git diff`.
 
 ---
 

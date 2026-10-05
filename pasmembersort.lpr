@@ -64,6 +64,17 @@ begin
       if Options.ShowDiff and AJob.WouldChange then
         WriteLn(UTF8Encode(string(AJob.DiffText)));
     end
+    else if Options.InPlace then
+    begin
+      if AJob.Written then
+        WriteLn(UTF8Encode(string(AJob.InputFile) + ': sorted in place ('
+          + IntToStr(AJob.TypeBlocksSorted) + ' type(s) sorted, '
+          + IntToStr(AJob.TypeBlocksSkipped) + ' left unchanged, '
+          + IntToStr(AJob.ImplRunsSorted) + ' implementation run(s) sorted, '
+          + IntToStr(AJob.ImplRoutinesGathered) + ' routine(s) gathered)'))
+      else
+        WriteLn(UTF8Encode(string(AJob.InputFile) + ': already sorted, not rewritten'));
+    end
     else
       WriteLn(UTF8Encode(string(AJob.InputFile) + ' -> ' + string(AJob.OutputFile)
         + ' (' + IntToStr(AJob.TypeBlocksSorted) + ' type(s) sorted, '
