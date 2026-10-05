@@ -71,7 +71,16 @@ begin
   Result := (Name = 'REGION') or (Name = 'ENDREGION');
 end;
 
-function CollectTokens(const S: UnicodeString): TStringArray;
+type
+  TCharCounts = array of Integer;
+
+{ Collects S's tokens (with the exclusions described above). When
+  ASingles is not nil, every token that is exactly one character long
+  -- by far the most common kind: operators, brackets, ";" -- is only
+  counted in ASingles (indexed by the character) instead of being added
+  to the result as its own string, which saves millions of tiny string
+  allocations and makes the sort much shorter on a large unit. }
+function CollectTokensEx(const S: UnicodeString; ASingles: TCharCounts): TStringArray;
 var
   Segments: TSourceSegmentArray;
   I: Integer = 0;
@@ -80,6 +89,15 @@ var
   Count: Integer = 0;
   Text: UnicodeString = '';
   W: UnicodeString = '';
+
+  procedure AddTokenOrCount(const AToken: UnicodeString);
+  begin
+    if (ASingles <> nil) and (Length(AToken) = 1) then
+      Inc(ASingles[Ord(AToken[1])])
+    else
+      AddToken(Result, Count, AToken);
+  end;
+
 begin
   Result := Default(TStringArray);
   Count := 0;
@@ -90,12 +108,12 @@ begin
     case Segments[I].Kind of
       skLineComment, skBlockComment:
         if Copy(Text, 1, Length('// [PasMemberSort]')) <> '// [PasMemberSort]' then
-          AddToken(Result, Count, TrimRight(Text));
+          AddTokenOrCount(TrimRight(Text));
       skDirective:
         if not IsRegionDirective(Text) then
-          AddToken(Result, Count, Text);
+          AddTokenOrCount(Text);
       skStringLiteral:
-        AddToken(Result, Count, Text);
+        AddTokenOrCount(Text);
       skCode:
         begin
           P := 1;
@@ -110,11 +128,19 @@ begin
                 Inc(P);
               W := Copy(Text, Q, P - Q);
               if not IsExcludedWord(W) then
-                AddToken(Result, Count, W);
+              begin
+                if (ASingles <> nil) and (Length(W) = 1) then
+                  Inc(ASingles[Ord(W[1])])
+                else
+                  AddToken(Result, Count, W);
+              end;
             end
             else
             begin
-              AddToken(Result, Count, Text[P]);
+              if ASingles <> nil then
+                Inc(ASingles[Ord(Text[P])])
+              else
+                AddToken(Result, Count, Text[P]);
               Inc(P);
             end;
           end;
@@ -122,6 +148,11 @@ begin
     end;
   end;
   SetLength(Result, Count);
+end;
+
+function CollectTokens(const S: UnicodeString): TStringArray;
+begin
+  Result := CollectTokensEx(S, nil);
 end;
 
 { Ordinal (binary) comparison -- never locale-dependent. }
@@ -175,6 +206,41 @@ begin
     Result := Copy(Result, 1, 57) + '...';
 end;
 
+{ True if AOld and ANew hold the same multiset of tokens. The tokens are
+  split by their own value -- one character long or longer -- so the
+  multisets are equal exactly when both parts are equal: the one-
+  character tokens are compared as counts, only the longer ones are
+  sorted and compared as strings. }
+function SameTokenMultisets(const AOld, ANew: UnicodeString): Boolean;
+var
+  OldSingles: TCharCounts;
+  NewSingles: TCharCounts;
+  OldT: TStringArray;
+  NewT: TStringArray;
+  I: Integer = 0;
+begin
+  Result := False;
+  OldSingles := nil;
+  NewSingles := nil;
+  SetLength(OldSingles, 65536);
+  SetLength(NewSingles, 65536);
+  OldT := CollectTokensEx(AOld, OldSingles);
+  NewT := CollectTokensEx(ANew, NewSingles);
+  for I := 0 to 65535 do
+    if OldSingles[I] <> NewSingles[I] then
+      Exit;
+  if Length(OldT) <> Length(NewT) then
+    Exit;
+  if Length(OldT) > 1 then
+    QuickSortTokens(OldT, 0, High(OldT));
+  if Length(NewT) > 1 then
+    QuickSortTokens(NewT, 0, High(NewT));
+  for I := 0 to High(OldT) do
+    if OldT[I] <> NewT[I] then
+      Exit;
+  Result := True;
+end;
+
 function VerifySameTokens(const AOld, ANew: UnicodeString; out AProblem: UnicodeString): Boolean;
 var
   OldT: TStringArray;
@@ -184,6 +250,14 @@ var
   Tok: UnicodeString = '';
 begin
   AProblem := '';
+  { The common case -- nothing lost or duplicated -- is answered by the
+    cheaper comparison; only a real difference takes the full path
+    below, which finds the first differing token for the message. }
+  if SameTokenMultisets(AOld, ANew) then
+  begin
+    Result := True;
+    Exit;
+  end;
   OldT := CollectTokens(AOld);
   NewT := CollectTokens(ANew);
   if Length(OldT) > 1 then

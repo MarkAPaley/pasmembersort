@@ -47,6 +47,7 @@
         <IsVisibleTab Value="True"/>
         <EditorIndex Value="4"/>
         <TopLine Value="59"/>
+        <CursorPos X="48" Y="64"/>
       </Unit>
       <Unit>
         <Filename Value="uMemberSorter.pas"/>
@@ -79,7 +80,7 @@
         <UsageCount Value="11"/>
         <EditorIndex Value="1"/>
         <TopLine Value="165"/>
-        <CursorPos X="35" Y="191"/>
+        <CursorPos X="26" Y="191"/>
       </Unit>
     </Units>
     <JumpHistory HistoryIndex="5">

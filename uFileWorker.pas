@@ -28,7 +28,7 @@ unit uFileWorker;
 interface
 
 uses
-  Classes, SysUtils, uSortTypes, uFileEncoding, uPasMemberParser, uMemberSorter,
+  Classes, SysUtils, uSortTypes, uFileEncoding, uPasLexer, uPasMemberParser, uMemberSorter,
   uImplSorter, uSourceRewriter, uVerify;
 
 type
@@ -423,6 +423,23 @@ var
 begin
   AStats := Default(TProcessStats);
   Blocks := Default(TTypeBlockArray);
+  { Where a comment holds another comment, what is comment and what is
+    code depends on the compiler mode: FPC's own modes nest comments,
+    Delphi/TP modes end a comment at its first closing brace. If the
+    file does not say which mode applies before such a comment (its
+    mode may come from an include file or the compiler's command line),
+    either reading could be wrong -- and a wrong one can cut a routine
+    in two -- so the file is left exactly as it is. }
+  if HasImplicitNestedComment(Source) then
+  begin
+    AddLogEntry(ALog, lkWarning, 'File left unchanged: it has a comment inside a comment, which '
+      + 'FPC and ObjFPC modes read as nested and Delphi/TP modes do not, and the file does not '
+      + 'say which mode it is compiled in before that point (it may come from an include file '
+      + 'or the compiler''s command line). Adding the right {$mode ...} line near the top lets '
+      + 'it be sorted.');
+    Result := Source;
+    Exit;
+  end;
   Plan := TImplPlan.Create;
   try
     Blocks := FindTypeBlocks(Source);

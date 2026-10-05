@@ -36,8 +36,44 @@ type
   TSourceSegmentArray = array of TSourceSegment;
 
 { Splits Source into segments covering the whole string, in order,
-  with no gaps and no overlaps. }
+  with no gaps and no overlaps.
+
+  Nested comments: in FPC's own modes (fpc -- the compiler's default --
+  and objfpc) an opening brace inside a brace comment opens a nested
+  comment, which needs its own closing brace before the outer comment
+  can end; likewise a "(*" inside a "(* *)" comment. In every other
+  mode (delphi, delphiunicode, tp, macpas, iso, extendedpascal) a
+  comment simply ends at its first closing brace or "*)". Commented-out
+  code that itself holds a comment depends on this, and reading it the
+  wrong way turns part of a comment into code (or code into comment) --
+  which can split a routine in two. So the tokenizer follows the
+  compiler: nesting is on at the start of the text (FPC's default
+  mode), and each $MODE and $MODESWITCH NESTEDCOMMENTS directive
+  switches it as the compiler would from there on. (This very comment
+  is written without brace characters, since this unit is compiled in
+  objfpc mode, where they would nest.) }
 function TokenizeSegments(const Source: UnicodeString): TSourceSegmentArray;
+
+{ As TokenizeSegments, for a piece of a unit (e.g. one declaration's
+  text): ANestedAtStart says whether comments nest at its start -- the
+  state in force where the piece came from (see ApplyNestingDirective). }
+function TokenizeSegmentsEx(const Source: UnicodeString;
+  ANestedAtStart: Boolean): TSourceSegmentArray;
+
+{ If ADirective (a whole directive's text, braces included) is a
+  $MODE x or a $MODESWITCH NESTEDCOMMENTS[+|-|ON|OFF], sets ANested to
+  the comment nesting it selects and returns True; otherwise returns
+  False. Walking a unit's directive segments in order with this,
+  starting from True, gives the nesting in force at any point (as
+  TokenizeSegments does). }
+function ApplyNestingDirective(const ADirective: UnicodeString; var ANested: Boolean): Boolean;
+
+{ True if Source contains a comment that only nesting makes one comment
+  (an inner opening brace inside a brace comment, or an inner "(*"),
+  at a point where no $MODE or $MODESWITCH NESTEDCOMMENTS directive in
+  the file has said which rule applies -- so the file is read with
+  FPC's default (nested) rule, which callers may want to mention. }
+function HasImplicitNestedComment(const Source: UnicodeString): Boolean;
 
 { Builds a same-length mask of Source where comments, directives, and
   string literal contents are blanked out with spaces (line breaks are
@@ -68,7 +104,53 @@ function ReadIdent(const Source: UnicodeString; var Pos: Integer): UnicodeString
   strictly between StartPos and EndPos (exclusive-exclusive) in Source. }
 function CountLineBreaksBetween(const Source: UnicodeString; StartPos, EndPos: Integer): Integer;
 
+{ Segments are in source order, contiguous and non-overlapping, so a
+  position can be located by binary search instead of a walk from the
+  start of the file -- once per declaration or routine, that walk made
+  parsing a large unit quadratic. }
+
+{ Index of the first segment whose StartPos is >= APos, or
+  Length(Segments) if there is none. }
+function FirstSegmentAtOrAfter(const Segments: TSourceSegmentArray; APos: Integer): Integer;
+
+{ Index of the last segment whose StartPos is < APos, or -1. }
+function LastSegmentBefore(const Segments: TSourceSegmentArray; APos: Integer): Integer;
+
+{ Index of the segment that starts exactly at APos, or -1. }
+function SegmentStartingAt(const Segments: TSourceSegmentArray; APos: Integer): Integer;
+
 implementation
+
+function FirstSegmentAtOrAfter(const Segments: TSourceSegmentArray; APos: Integer): Integer;
+var
+  Lo: Integer = 0;
+  Hi: Integer = 0;
+  Mid: Integer = 0;
+begin
+  Lo := 0;
+  Hi := Length(Segments);
+  while Lo < Hi do
+  begin
+    Mid := (Lo + Hi) div 2;
+    if Segments[Mid].StartPos < APos then
+      Lo := Mid + 1
+    else
+      Hi := Mid;
+  end;
+  Result := Lo;
+end;
+
+function LastSegmentBefore(const Segments: TSourceSegmentArray; APos: Integer): Integer;
+begin
+  Result := FirstSegmentAtOrAfter(Segments, APos) - 1;
+end;
+
+function SegmentStartingAt(const Segments: TSourceSegmentArray; APos: Integer): Integer;
+begin
+  Result := FirstSegmentAtOrAfter(Segments, APos);
+  if (Result >= Length(Segments)) or (Segments[Result].StartPos <> APos) then
+    Result := -1;
+end;
 
 function BuildCodeMask(const Source: UnicodeString;
   const Segments: TSourceSegmentArray): UnicodeString;
@@ -192,7 +274,74 @@ begin
     Inc(Result);
 end;
 
-function TokenizeSegments(const Source: UnicodeString): TSourceSegmentArray;
+function ApplyNestingDirective(const ADirective: UnicodeString; var ANested: Boolean): Boolean;
+
+  function UpperAscii(const S: UnicodeString): UnicodeString;
+  var
+    K: Integer = 0;
+  begin
+    Result := S;
+    UniqueString(Result);
+    for K := 1 to Length(Result) do
+      if (Result[K] >= 'a') and (Result[K] <= 'z') then
+        Result[K] := WideChar(Ord(Result[K]) - 32);
+  end;
+
+var
+  P: Integer = 3;
+  Name: UnicodeString = '';
+  Arg: UnicodeString = '';
+  Rest: UnicodeString = '';
+begin
+  Result := False;
+  P := 3;
+  while (P <= Length(ADirective)) and IsIdentChar(ADirective[P]) do
+    Inc(P);
+  Name := UpperAscii(Copy(ADirective, 3, P - 3));
+  if (Name <> 'MODE') and (Name <> 'MODESWITCH') then
+    Exit;
+  while (P <= Length(ADirective)) and (ADirective[P] <= ' ') do
+    Inc(P);
+  Rest := Copy(ADirective, P, Length(ADirective) - P + 1);
+  P := 1;
+  while (P <= Length(Rest)) and IsIdentChar(Rest[P]) do
+    Inc(P);
+  Arg := UpperAscii(Copy(Rest, 1, P - 1));
+  if Name = 'MODE' then
+  begin
+    if (Arg = 'FPC') or (Arg = 'OBJFPC') then
+    begin
+      ANested := True;
+      Result := True;
+    end
+    else if (Arg = 'DELPHI') or (Arg = 'DELPHIUNICODE') or (Arg = 'TP') or (Arg = 'MACPAS')
+      or (Arg = 'ISO') or (Arg = 'EXTENDEDPASCAL') then
+    begin
+      ANested := False;
+      Result := True;
+    end;
+    Exit;
+  end;
+  if Arg <> 'NESTEDCOMMENTS' then
+    Exit;
+  { What follows the switch name: nothing, "+", "-", " ON" or " OFF". }
+  while (P <= Length(Rest)) and (Rest[P] <= ' ') do
+    Inc(P);
+  if (P <= Length(Rest)) and (Rest[P] = '-') then
+    ANested := False
+  else if UpperAscii(Copy(Rest, P, 3)) = 'OFF' then
+    ANested := False
+  else
+    ANested := True;
+  Result := True;
+end;
+
+{ The tokenizer proper. ANested is the comment nesting in force at the
+  start; AExplicit says whether that came from a directive (False: it
+  is only FPC's default). AImplicitNesting is set if a nested comment
+  was found while the rule was still only the default. }
+function DoTokenize(const Source: UnicodeString; ANested, AExplicit: Boolean;
+  out AImplicitNesting: Boolean): TSourceSegmentArray;
 var
   Len: Integer = 0;
   Pos: Integer = 1;
@@ -201,11 +350,20 @@ var
   C: WideChar = ' ';
   SegStart: Integer = 0;
 
+  { Grows the result geometrically (it is trimmed to SegCount at the
+    end); growing it by one element per segment made tokenizing a large
+    unit quadratic in the worst case. }
+  procedure EnsureRoom;
+  begin
+    if SegCount >= Length(Result) then
+      SetLength(Result, 2 * SegCount + 64);
+  end;
+
   procedure FlushCode(UpToExclusive: Integer);
   begin
     if UpToExclusive > CodeStart then
     begin
-      SetLength(Result, SegCount + 1);
+      EnsureRoom;
       Result[SegCount].Kind := skCode;
       Result[SegCount].StartPos := CodeStart;
       Result[SegCount].EndPos := UpToExclusive - 1;
@@ -215,14 +373,18 @@ var
 
   procedure AddSeg(AKind: TSegmentKind; AStart, AEnd: Integer);
   begin
-    SetLength(Result, SegCount + 1);
+    EnsureRoom;
     Result[SegCount].Kind := AKind;
     Result[SegCount].StartPos := AStart;
     Result[SegCount].EndPos := AEnd;
     Inc(SegCount);
   end;
 
+var
+  Depth: Integer = 0;
 begin
+  AImplicitNesting := False;
+  Result := nil;
   SetLength(Result, 0);
   Len := Length(Source);
   Pos := 1;
@@ -276,12 +438,35 @@ begin
       end
       else
       begin
-        while (Pos <= Len) and (Source[Pos] <> '}') do
-          Inc(Pos);
-        if Pos <= Len then
-          Inc(Pos);
+        { A brace comment, ended by the closing brace that brings the
+          nesting depth back to 0 -- with nesting off, simply the first. }
+        Inc(Pos);
+        Depth := 1;
+        while Pos <= Len do
+        begin
+          if Source[Pos] = '}' then
+          begin
+            Inc(Pos);
+            Dec(Depth);
+            if Depth = 0 then
+              Break;
+          end
+          else
+          begin
+            if ANested and (Source[Pos] = '{') then
+            begin
+              Inc(Depth);
+              if not AExplicit then
+                AImplicitNesting := True;
+            end;
+            Inc(Pos);
+          end;
+        end;
         AddSeg(skBlockComment, SegStart, Pos - 1);
       end;
+      if (SegCount > 0) and (Result[SegCount - 1].Kind = skDirective)
+        and ApplyNestingDirective(Copy(Source, SegStart, Pos - SegStart), ANested) then
+        AExplicit := True;
       CodeStart := Pos;
     end
     else if (C = '(') and (Pos < Len) and (Source[Pos + 1] = '*') then
@@ -289,12 +474,26 @@ begin
       FlushCode(Pos);
       SegStart := Pos;
       Inc(Pos, 2);
-      while (Pos < Len) and not ((Source[Pos] = '*') and (Source[Pos + 1] = ')')) do
-        Inc(Pos);
-      if Pos < Len then
-        Inc(Pos, 2)
-      else
-        Pos := Len + 1;
+      Depth := 1;
+      while Pos <= Len do
+      begin
+        if (Source[Pos] = '*') and (Pos < Len) and (Source[Pos + 1] = ')') then
+        begin
+          Inc(Pos, 2);
+          Dec(Depth);
+          if Depth = 0 then
+            Break;
+        end
+        else if ANested and (Source[Pos] = '(') and (Pos < Len) and (Source[Pos + 1] = '*') then
+        begin
+          Inc(Depth);
+          if not AExplicit then
+            AImplicitNesting := True;
+          Inc(Pos, 2);
+        end
+        else
+          Inc(Pos);
+      end;
       AddSeg(skBlockComment, SegStart, Pos - 1);
       CodeStart := Pos;
     end
@@ -302,12 +501,30 @@ begin
       Inc(Pos);
   end;
   FlushCode(Len + 1);
-  if SegCount = 0 then
-  begin
-    { Empty source: still return a single empty code segment covering
-      nothing, so callers never have to special-case a nil result. }
-    SetLength(Result, 0);
-  end;
+  { Drop the spare capacity (and, for an empty source, return an empty
+    array, so callers never see a segment covering nothing). }
+  SetLength(Result, SegCount);
+end;
+
+function TokenizeSegments(const Source: UnicodeString): TSourceSegmentArray;
+var
+  Implicit: Boolean = False;
+begin
+  Result := DoTokenize(Source, True, False, Implicit);
+end;
+
+function TokenizeSegmentsEx(const Source: UnicodeString;
+  ANestedAtStart: Boolean): TSourceSegmentArray;
+var
+  Implicit: Boolean = False;
+begin
+  { A piece's starting state was decided by the unit it came from. }
+  Result := DoTokenize(Source, ANestedAtStart, True, Implicit);
+end;
+
+function HasImplicitNestedComment(const Source: UnicodeString): Boolean;
+begin
+  DoTokenize(Source, True, False, Result);
 end;
 
 end.

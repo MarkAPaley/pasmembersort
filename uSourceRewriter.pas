@@ -217,13 +217,26 @@ procedure TRewriter.AppendSpan(SB: TUnicodeStringBuilder; AFrom, ATo: Integer);
 var
   Cur: Integer = 0;
   I: Integer = 0;
+  Lo: Integer = 0;
+  Hi: Integer = 0;
+  Mid: Integer = 0;
 begin
   Cur := AFrom;
-  { FindTypeBlocks returns blocks in file order, non-overlapping. }
-  for I := 0 to High(FBlocks) do
+  { FindTypeBlocks returns blocks in file order, non-overlapping, so the
+    blocks starting before AFrom -- which the loop would only skip --
+    are passed over with a binary search; this runs once per routine. }
+  Lo := 0;
+  Hi := Length(FBlocks);
+  while Lo < Hi do
   begin
-    if FBlocks[I].BlockStartPos < Cur then
-      Continue;
+    Mid := (Lo + Hi) div 2;
+    if FBlocks[Mid].BlockStartPos < Cur then
+      Lo := Mid + 1
+    else
+      Hi := Mid;
+  end;
+  for I := Lo to High(FBlocks) do
+  begin
     if FBlocks[I].BlockEndPos > ATo then
       Break;
     if FBlocks[I].BlockStartPos > Cur then

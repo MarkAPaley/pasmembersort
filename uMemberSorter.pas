@@ -102,19 +102,27 @@ var
   Seen: UnicodeString;
   Note: UnicodeString = '';
   Present: Boolean = False;
+  { Every member's upper-cased name, computed once rather than once per
+    pair (a type with thousands of members made that the bulk of the
+    sorting time). }
+  Uppers: TStringArray;
 begin
+  Uppers := Default(TStringArray);
+  SetLength(Uppers, Length(Block.Members));
+  for I := 0 to High(Block.Members) do
+    Uppers[I] := AsciiUpper(Block.Members[I].SortName);
   for I := 0 to High(Block.Members) do
   begin
     if Block.Members[I].IsFloatingComment or (Block.Members[I].SortName = '') then
       Continue;
-    UpperI := AsciiUpper(Block.Members[I].SortName);
+    UpperI := Uppers[I];
     OtherCasings := '';
     Seen := ',' + Block.Members[I].SortName + ',';
     for J := 0 to High(Block.Members) do
     begin
       if (J = I) or Block.Members[J].IsFloatingComment or (Block.Members[J].SortName = '') then
         Continue;
-      UpperJ := AsciiUpper(Block.Members[J].SortName);
+      UpperJ := Uppers[J];
       if (UpperJ = UpperI) and (Block.Members[J].SortName <> Block.Members[I].SortName) then
         if Pos(',' + Block.Members[J].SortName + ',', Seen) = 0 then
         begin
@@ -233,7 +241,7 @@ begin
   begin
     if Block.Members[I].IsFloatingComment or (Block.Members[I].KindTag <> mkProperty) then
       Continue;
-    Segs := TokenizeSegments(Block.Members[I].RawText);
+    Segs := TokenizeSegmentsEx(Block.Members[I].RawText, Block.NestedComments);
     Masked := BuildCodeMask(Block.Members[I].RawText, Segs);
     P := 1;
     while P <= Length(Masked) do
@@ -250,7 +258,7 @@ begin
             for J := I + 1 to High(Block.Members) do
               if (not Block.Members[J].IsFloatingComment)
                 and (Block.Members[J].KindTag <> mkProperty)
-                and UnicodeSameText(Block.Members[J].SortName, Accessor) then
+                and SameIdent(Block.Members[J].SortName, Accessor) then
               begin
                 Result := Accessor;
                 Exit;
@@ -445,8 +453,10 @@ end;
   property's index list "[...]", in declaration order (upper-cased);
   empty for anything else. Modifiers (const/var/out/constref), types
   and default values are skipped; an escaped name ("&Type") is returned
-  without its "&". }
-function ParamNamesOf(const ARawText: UnicodeString; AKind: TMemberKindTag): TStringArray;
+  without its "&". ANestedComments: whether comments nest where the
+  declaration comes from (see uPasLexer.TokenizeSegments). }
+function ParamNamesOf(const ARawText: UnicodeString; AKind: TMemberKindTag;
+  ANestedComments: Boolean): TStringArray;
 var
   Segs: TSourceSegmentArray;
   Mask: UnicodeString = '';
@@ -512,7 +522,7 @@ begin
     OpenCh := '['
   else
     Exit;
-  Segs := TokenizeSegments(ARawText);
+  Segs := TokenizeSegmentsEx(ARawText, ANestedComments);
   Mask := BuildCodeMask(ARawText, Segs);
   Len := Length(Mask);
   { The declaring keyword ("class" and "generic" may come first). }
@@ -650,7 +660,8 @@ begin
     Params[I] := Default(TStringArray);
     Preds[I] := Default(TIntArray);
     if not Block.Members[I].IsFloatingComment then
-      Params[I] := ParamNamesOf(Block.Members[I].RawText, Block.Members[I].KindTag);
+      Params[I] := ParamNamesOf(Block.Members[I].RawText, Block.Members[I].KindTag,
+        Block.NestedComments);
   end;
   Any := False;
   for J := 0 to N - 1 do

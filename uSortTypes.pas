@@ -94,6 +94,10 @@ type
       types keep their exact formatting. }
     KeepOriginalText: Boolean;
     Members: array of TMemberRecord;
+    { Whether comments nest where this type is declared (see
+      uPasLexer.TokenizeSegments), so a member's text is read with the
+      same rule when it is examined on its own. }
+    NestedComments: Boolean;
     Supported: Boolean;
     TypeName: UnicodeString;
     UnsupportedReason: UnicodeString;
@@ -248,7 +252,229 @@ function CombinePath(const ADir, AFileName: UnicodeString): UnicodeString;
 procedure AddLogEntry(var ALog: TProcessLogArray; AKind: TProcessLogKind;
   const AMsg: UnicodeString);
 
+{ Case-insensitive comparison of two identifiers or keywords. Pascal
+  identifiers are ASCII, and for two pure-ASCII strings this is a plain
+  ASCII case fold: no allocation, and no dependence on the OS locale
+  (UnicodeSameText goes through the widestring manager, which is slow
+  enough to dominate parsing a large unit, and under some locales --
+  Turkish dotted/dotless i -- does not even fold "i"/"I" together). If
+  either string holds a non-ASCII character it defers to
+  UnicodeSameText, so text that is not an identifier (e.g. a comment
+  compared against a type name) is still compared as before. }
+function SameIdent(const A, B: UnicodeString): Boolean;
+
+type
+  { A sorted lookup from string keys to integer values, for the places
+    that used to search a list linearly once per item -- quadratic on a
+    large unit. Add every pair, call Build once, then look keys up.
+    Keys compare ordinally (exactly, case-sensitively), so callers pass
+    already-normalized keys (e.g. AsciiUpper). Equal keys keep the order
+    they were added in, so FirstValue returns the value added first,
+    and FindFirst/the following positions walk all values for a key in
+    insertion order. }
+  TNameIndex = class(TObject)
+  private
+    FCount: Integer;
+    FKeys: TStringArray;
+    FValues: TIntArray;
+    function LowerBound(const AKey: UnicodeString): Integer;
+
+  public
+    constructor Create;
+    procedure Add(const AKey: UnicodeString; AValue: Integer);
+    { Sorts the pairs by key (stable). Must be called after the last Add
+      and before any lookup. }
+    procedure Build;
+    { Position of the first pair with key AKey, or -1. Pairs with the
+      same key follow it consecutively; KeyAt/ValueAt read them. }
+    function FindFirst(const AKey: UnicodeString): Integer;
+    { The value added first for AKey, or ADefault if there is none. }
+    function FirstValue(const AKey: UnicodeString; ADefault: Integer): Integer;
+    function KeyAt(AIndex: Integer): UnicodeString;
+    function ValueAt(AIndex: Integer): Integer;
+    property Count: Integer read FCount;
+  end;
+
 implementation
+
+function SameIdent(const A, B: UnicodeString): Boolean;
+var
+  I: Integer = 0;
+  CA: WideChar = ' ';
+  CB: WideChar = ' ';
+begin
+  for I := 1 to Length(A) do
+    if Ord(A[I]) > 127 then
+    begin
+      Result := UnicodeSameText(A, B);
+      Exit;
+    end;
+  for I := 1 to Length(B) do
+    if Ord(B[I]) > 127 then
+    begin
+      Result := UnicodeSameText(A, B);
+      Exit;
+    end;
+  Result := False;
+  if Length(A) <> Length(B) then
+    Exit;
+  for I := 1 to Length(A) do
+  begin
+    CA := A[I];
+    CB := B[I];
+    if CA = CB then
+      Continue;
+    if (CA >= 'a') and (CA <= 'z') then
+      CA := WideChar(Ord(CA) - 32);
+    if (CB >= 'a') and (CB <= 'z') then
+      CB := WideChar(Ord(CB) - 32);
+    if CA <> CB then
+      Exit;
+  end;
+  Result := True;
+end;
+
+constructor TNameIndex.Create;
+begin
+  inherited Create;
+  FCount := 0;
+  FKeys := Default(TStringArray);
+  FValues := Default(TIntArray);
+end;
+
+procedure TNameIndex.Add(const AKey: UnicodeString; AValue: Integer);
+begin
+  if FCount >= Length(FKeys) then
+  begin
+    SetLength(FKeys, 2 * FCount + 16);
+    SetLength(FValues, Length(FKeys));
+  end;
+  FKeys[FCount] := AKey;
+  FValues[FCount] := AValue;
+  Inc(FCount);
+end;
+
+procedure TNameIndex.Build;
+var
+  TmpKeys: TStringArray;
+  TmpValues: TIntArray;
+  Width: Integer = 0;
+  Lo: Integer = 0;
+  Mid: Integer = 0;
+  Hi: Integer = 0;
+  I: Integer = 0;
+  J: Integer = 0;
+  K: Integer = 0;
+begin
+  SetLength(FKeys, FCount);
+  SetLength(FValues, FCount);
+  TmpKeys := Default(TStringArray);
+  TmpValues := Default(TIntArray);
+  SetLength(TmpKeys, FCount);
+  SetLength(TmpValues, FCount);
+  { Bottom-up merge sort: stable, O(n log n), no recursion. }
+  Width := 1;
+  while Width < FCount do
+  begin
+    Lo := 0;
+    while Lo < FCount do
+    begin
+      Mid := Lo + Width;
+      if Mid > FCount then
+        Mid := FCount;
+      Hi := Lo + 2 * Width;
+      if Hi > FCount then
+        Hi := FCount;
+      I := Lo;
+      J := Mid;
+      K := Lo;
+      while (I < Mid) and (J < Hi) do
+      begin
+        if FKeys[J] < FKeys[I] then
+        begin
+          TmpKeys[K] := FKeys[J];
+          TmpValues[K] := FValues[J];
+          Inc(J);
+        end
+        else
+        begin
+          TmpKeys[K] := FKeys[I];
+          TmpValues[K] := FValues[I];
+          Inc(I);
+        end;
+        Inc(K);
+      end;
+      while I < Mid do
+      begin
+        TmpKeys[K] := FKeys[I];
+        TmpValues[K] := FValues[I];
+        Inc(I);
+        Inc(K);
+      end;
+      while J < Hi do
+      begin
+        TmpKeys[K] := FKeys[J];
+        TmpValues[K] := FValues[J];
+        Inc(J);
+        Inc(K);
+      end;
+      Lo := Hi;
+    end;
+    for I := 0 to FCount - 1 do
+    begin
+      FKeys[I] := TmpKeys[I];
+      FValues[I] := TmpValues[I];
+    end;
+    Width := Width * 2;
+  end;
+end;
+
+function TNameIndex.LowerBound(const AKey: UnicodeString): Integer;
+var
+  Lo: Integer = 0;
+  Hi: Integer = 0;
+  Mid: Integer = 0;
+begin
+  Lo := 0;
+  Hi := FCount;
+  while Lo < Hi do
+  begin
+    Mid := (Lo + Hi) div 2;
+    if FKeys[Mid] < AKey then
+      Lo := Mid + 1
+    else
+      Hi := Mid;
+  end;
+  Result := Lo;
+end;
+
+function TNameIndex.FindFirst(const AKey: UnicodeString): Integer;
+begin
+  Result := LowerBound(AKey);
+  if (Result >= FCount) or (FKeys[Result] <> AKey) then
+    Result := -1;
+end;
+
+function TNameIndex.FirstValue(const AKey: UnicodeString; ADefault: Integer): Integer;
+var
+  P: Integer = 0;
+begin
+  P := FindFirst(AKey);
+  if P < 0 then
+    Result := ADefault
+  else
+    Result := FValues[P];
+end;
+
+function TNameIndex.KeyAt(AIndex: Integer): UnicodeString;
+begin
+  Result := FKeys[AIndex];
+end;
+
+function TNameIndex.ValueAt(AIndex: Integer): Integer;
+begin
+  Result := FValues[AIndex];
+end;
 
 procedure AddLogEntry(var ALog: TProcessLogArray; AKind: TProcessLogKind;
   const AMsg: UnicodeString);
@@ -353,6 +579,7 @@ begin
   Supported := True;
   UnsupportedReason := '';
   KeepOriginalText := False;
+  NestedComments := True;
   SetLength(Members, 0);
   SetLength(FloatingComments, 0);
   IndentText := '  ';

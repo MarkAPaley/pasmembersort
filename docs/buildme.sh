@@ -32,6 +32,18 @@
 # cleaned out of the source tree again before the IDE is built -- see
 # "Build the Lazarus IDE".
 #
+# STARTING COMPILER: FPC's own Makefile only accepts certain compiler
+# versions to start a build of its sources with -- the releases named by
+# REQUIREDVERSION/REQUIREDVERSION2 in fpcsrc/Makefile (3.2.2 or 3.2.0 for
+# trunk 3.3.1 sources). Your installed FPC can be any version, 3.2.2 or
+# later: if the Makefile does not accept it (e.g. it is trunk itself),
+# the test build starts from a release compiler instead -- the one in
+# FPC_BOOTSTRAP_EXE, else one found in fpcupdeluxe's fpcbootstrap folder
+# or a system FPC install. If there is none, the build goes ahead with
+# your installed compiler and FPC's OVERRIDEVERSIONCHECK=1, with a
+# warning: that usually works for a trunk compiler building its own
+# sources, but FPC does not support it.
+#
 # WINDOWS CHECK: BUILD_FPC_WIN64=yes (with BUILD_FPC=yes) also compiles
 # the sorted FPC sources -- compiler, RTL and all packages -- for 64-bit
 # Windows. Much of FPC is Windows-only code inside {$IFDEF WINDOWS}
@@ -65,6 +77,10 @@ FPC_SRC_DIR="${FPC_SRC_DIR:-}"
 # The compiler to build with. Empty = the one the Lazarus configuration
 # names, else the fpc on your PATH.
 FPC_EXE="${FPC_EXE:-}"
+# The compiler the FPC test build starts from (a ppcx64-style compiler
+# binary of a version FPC's Makefile accepts). Empty = FPC_EXE if the
+# Makefile accepts its version, else found automatically.
+FPC_BOOTSTRAP_EXE="${FPC_BOOTSTRAP_EXE:-}"
 # The IDE build mode to build (see the one-time setup above).
 IDE_BUILD_MODE="${IDE_BUILD_MODE:-Clean Up + Build all}"
 # yes: test-build FPC from its source tree first; no: build the IDE only.
@@ -175,6 +191,77 @@ if [[ "$BUILD_FPC" == yes ]]; then
         "in your home folder, and point FPC_SRC_DIR at that copy."
 fi
 
+# ---- Choose the compiler the FPC test build starts from --------------------
+
+# The Makefile's own list of accepted starting versions.
+accepted_start_versions() {
+    sed -n 's/^REQUIREDVERSION2\{0,1\}=\([0-9.]*\).*/\1/p' "$FPC_SRC_DIR/Makefile"
+}
+
+# True if compiler $1 runs, targets this CPU, and its version is one the
+# Makefile accepts.
+is_accepted_start() {
+    local exe="$1" v cpu
+    [[ -f "$exe" && -x "$exe" ]] || return 1
+    v="$("$exe" -iV 2>/dev/null)" || return 1
+    cpu="$("$exe" -iTP 2>/dev/null)" || return 1
+    [[ "$cpu" == "$FPC_CPU" ]] || return 1
+    grep -qxF -- "$v" <<< "$ACCEPTED_VERSIONS"
+}
+
+# The compiler binary name FPC uses for this CPU (fpcupdeluxe's bootstrap
+# compilers and system installs use these names).
+ppc_name() {
+    case "$1" in
+        x86_64) echo ppcx64 ;;      i386) echo ppc386 ;;
+        aarch64) echo ppca64 ;;     arm) echo ppcarm ;;
+        powerpc64) echo ppcppc64 ;; powerpc) echo ppcppc ;;
+        riscv64) echo ppcrv64 ;;    loongarch64) echo ppcloongarch64 ;;
+        sparc64) echo ppcsparc64 ;;
+        *) echo "ppc_unknown_$1" ;;
+    esac
+}
+
+FPC_CPU="$("$FPC_EXE" -iTP)"
+FPC_START_EXE=""          # passed as PP= to FPC's make; empty = plain fpc
+FPC_START_NOTE=""
+FPC_MAKE_ARGS=()
+if [[ "$BUILD_FPC" == yes ]]; then
+    ACCEPTED_VERSIONS="$(accepted_start_versions)"
+    if [[ -z "$ACCEPTED_VERSIONS" ]]; then
+        # An FPC source tree without the check: any compiler will do.
+        FPC_START_NOTE="$FPC_EXE (the Makefile names no required version)"
+    elif [[ -n "$FPC_BOOTSTRAP_EXE" ]]; then
+        is_accepted_start "$FPC_BOOTSTRAP_EXE" || die \
+            "FPC_BOOTSTRAP_EXE=$FPC_BOOTSTRAP_EXE is not a working $FPC_CPU compiler" \
+            "of a version FPC's Makefile accepts ($(echo $ACCEPTED_VERSIONS | sed 's/ / or /g'))."
+        FPC_START_EXE="$FPC_BOOTSTRAP_EXE"
+    elif grep -qxF -- "$FPC_VERSION" <<< "$ACCEPTED_VERSIONS"; then
+        FPC_START_NOTE="$FPC_EXE ($FPC_VERSION)"
+    else
+        PPC="$(ppc_name "$FPC_CPU")"
+        for v in $ACCEPTED_VERSIONS; do
+            for cand in "$INSTALL_ROOT/fpcbootstrap/$PPC" \
+                        "$INSTALL_ROOT"/fpcbootstrap/*/"$PPC" \
+                        "$INSTALL_ROOT"/fpcbootstrap/*"$PPC"* \
+                        "/usr/lib/fpc/$v/$PPC" "/usr/local/lib/fpc/$v/$PPC" \
+                        "/usr/lib64/fpc/$v/$PPC" "/usr/lib/x86_64-linux-gnu/fpc/$v/$PPC" \
+                        "$HOME/fpc-$v/lib/fpc/$v/$PPC"; do
+                if is_accepted_start "$cand"; then FPC_START_EXE="$cand"; break 2; fi
+            done
+        done
+        if [[ -z "$FPC_START_EXE" ]]; then
+            FPC_MAKE_ARGS+=(OVERRIDEVERSIONCHECK=1)
+            FPC_START_NOTE="$FPC_EXE ($FPC_VERSION) with OVERRIDEVERSIONCHECK=1 -- no $(echo $ACCEPTED_VERSIONS | sed 's/ / or /g') compiler found; see the WARNING below"
+        fi
+    fi
+    if [[ -n "$FPC_START_EXE" ]]; then
+        FPC_START_EXE="$(readlink -f -- "$FPC_START_EXE")"
+        FPC_MAKE_ARGS+=(PP="$FPC_START_EXE")
+        FPC_START_NOTE="$FPC_START_EXE ($("$FPC_START_EXE" -iV))"
+    fi
+fi
+
 # ---- Validate settings -----------------------------------------------------
 
 for v in BUILD_FPC BUILD_FPC_WIN64 MARK_SORTED; do
@@ -190,6 +277,7 @@ report() {
     echo "Config:      $LAZARUS_PCP"
     echo "FPC:         $FPC_EXE ($FPC_FULLVER, $FPC_TARGET)"
     echo "FPC sources: ${FPC_SRC_DIR:-(not found)}"
+    [[ -z "$FPC_START_NOTE" ]] || echo "FPC start:   $FPC_START_NOTE"
     echo "Build mode:  $IDE_BUILD_MODE"
     if [[ "$BUILD_FPC" == yes ]]; then
         if [[ "$BUILD_FPC_WIN64" == yes ]]; then
@@ -206,8 +294,22 @@ report() {
     echo "Threads:     $THREADS"
 }
 
+# Printed after the report whenever the version check has to be overridden.
+override_warning() {
+    if [[ " ${FPC_MAKE_ARGS[*]-} " == *" OVERRIDEVERSIONCHECK=1 "* ]]; then
+        echo
+        echo "WARNING: FPC's Makefile only supports starting a build of these sources"
+        echo "         with FPC $(echo $ACCEPTED_VERSIONS | sed 's/ / or /g'), and none was found, so the test build"
+        echo "         starts from FPC $FPC_VERSION with OVERRIDEVERSIONCHECK=1. If it fails"
+        echo "         in a way that does not look like a sorting problem, point"
+        echo "         FPC_BOOTSTRAP_EXE at a release compiler (e.g. fpcupdeluxe's"
+        echo "         fpcbootstrap/$(ppc_name "$FPC_CPU")) and run again."
+    fi
+}
+
 if [[ "$CHECK_ONLY" == yes ]]; then
     report
+    override_warning
     echo
     echo "Check only: nothing was built. Run without --check to build."
     exit 0
@@ -226,16 +328,32 @@ REVISION_INC="$LAZARUS_DIR/ide/revision.inc"
 MARKER_TAG="sorted by pasmembersort"
 
 # The RevisionStr in ide/revision.inc, or nothing if the file is missing.
+# A string cut short at the end of its line (as an older buildme.sh could
+# leave it, with the sorter's notice spilling onto the next lines) still
+# yields what is on that line, so the base revision is kept.
 current_revision() {
     [[ -f "$REVISION_INC" ]] || return 0
-    sed -n "/RevisionStr/{s/.*RevisionStr *= *'\(.*\)';.*/\1/p;q}" "$REVISION_INC"
+    local line re_full re_cut
+    line="$(grep -m1 'RevisionStr' "$REVISION_INC" || true)"
+    re_full="RevisionStr *= *'(.*)';"
+    re_cut="RevisionStr *= *'(.*)\$"
+    if [[ "$line" =~ $re_full ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]//\'\'/\'}"
+    elif [[ "$line" =~ $re_cut ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+    fi
 }
 
 # Writes ide/revision.inc with RevisionStr = $1, in the form lazbuild
-# itself writes it.
+# itself writes it. A Pascal string literal must stay on one line and
+# doubles any single quote, so line breaks are dropped and quotes
+# doubled -- whatever $1 holds, the file always compiles.
 write_revision() {
+    local rev="${1//$'\r'/}"
+    rev="${rev//$'\n'/ }"
+    rev="${rev//\'/\'\'}"
     printf "// Written by buildme.sh (MARK_SORTED=%s)\nconst RevisionStr = '%s';\n" \
-        "$MARK_SORTED" "$1" > "$REVISION_INC"
+        "$MARK_SORTED" "$rev" > "$REVISION_INC"
 }
 
 # ---- Header ----------------------------------------------------------------
@@ -243,14 +361,18 @@ write_revision() {
 echo "========================================"
 echo "FPC + Lazarus build"
 echo "Started:     $(date)"
+# "pasmembersort --version" prints "pasmembersort <version>" on its first
+# line, followed by a multi-line copyright and license notice: only the
+# version word of the first line is wanted, and only if it looks like one.
+PMS_VERSION=""
 if command -v pasmembersort >/dev/null 2>&1; then
-    PMS_VERSION="$(pasmembersort --version | awk '{print $2}')"
-    echo "Sorter:      pasmembersort $PMS_VERSION"
-else
-    PMS_VERSION=""
+    PMS_VERSION="$(pasmembersort --version 2>/dev/null | awk 'NR == 1 {print $2; exit}')" || true
+    [[ "$PMS_VERSION" =~ ^[A-Za-z0-9._+-]+$ ]] || PMS_VERSION=""
+    echo "Sorter:      pasmembersort ${PMS_VERSION:-(version unknown)}"
 fi
 report
 echo "Log:         $LOG"
+override_warning
 echo "========================================"
 echo
 
@@ -260,11 +382,12 @@ if [[ "$BUILD_FPC" == yes ]]; then
     echo "===== Test-building FPC (in $FPC_SRC_DIR) ====="
     cd "$FPC_SRC_DIR"
 
-    # The compiler's version string ends in a revision: "3.2.2-r<REVSTR>".
-    # Left to itself, FPC's Makefile asks svnversion for it, which in a
-    # git checkout (fpcupdeluxe's) answers "Unversioned directory" -- a
-    # value with a space in it. Pass the revision the installed compiler
-    # reports instead (else the git commit of the FPC sources), so the
+    # A release compiler's version string ends in a revision, e.g.
+    # "<version>-r<REVSTR>". Left to itself, FPC's Makefile asks
+    # svnversion for it, which in a git checkout (fpcupdeluxe's) answers
+    # "Unversioned directory" -- a value with a space in it. Pass the
+    # revision the installed compiler reports instead (else the git
+    # commit of the FPC sources, as for a trunk compiler), so the
     # test-built compiler identifies itself the same way.
     if [[ "$FPC_FULLVER" == *-r* ]]; then
         FPC_REVSTR="${FPC_FULLVER#*-r}"
@@ -275,8 +398,11 @@ if [[ "$BUILD_FPC" == yes ]]; then
     echo "Compiler revision: $FPC_REVSTR"
     echo
 
-    make clean
-    make all -j"$THREADS" REVSTR="$FPC_REVSTR"
+    echo "Starting compiler: $FPC_START_NOTE"
+    echo
+
+    make clean "${FPC_MAKE_ARGS[@]}"
+    make all -j"$THREADS" REVSTR="$FPC_REVSTR" "${FPC_MAKE_ARGS[@]}"
 
     echo
     echo "===== FPC test build completed successfully ====="
@@ -284,7 +410,8 @@ if [[ "$BUILD_FPC" == yes ]]; then
 
     if [[ "$BUILD_FPC_WIN64" == yes ]]; then
         echo "===== Test-building FPC for win64 (in $FPC_SRC_DIR) ====="
-        make all -j"$THREADS" OS_TARGET=win64 CPU_TARGET=x86_64 REVSTR="$FPC_REVSTR"
+        make all -j"$THREADS" OS_TARGET=win64 CPU_TARGET=x86_64 REVSTR="$FPC_REVSTR" \
+            "${FPC_MAKE_ARGS[@]}"
         echo
         echo "===== FPC win64 test build completed successfully ====="
         echo
@@ -321,11 +448,11 @@ echo
 # cleaned first (every time, in case an earlier run left units there).
 if [[ -n "$FPC_SRC_DIR" && -w "$FPC_SRC_DIR" ]]; then
     echo "===== Cleaning FPC build output out of $FPC_SRC_DIR ====="
-    make -C "$FPC_SRC_DIR" clean > /dev/null
+    make -C "$FPC_SRC_DIR" clean "${FPC_MAKE_ARGS[@]}" > /dev/null
     # A plain "make clean" only cleans the host target; the win64 test
     # build's output is cleaned separately (always, in case an earlier
     # run left it there), so the tree is left as it was found.
-    make -C "$FPC_SRC_DIR" clean OS_TARGET=win64 CPU_TARGET=x86_64 > /dev/null
+    make -C "$FPC_SRC_DIR" clean OS_TARGET=win64 CPU_TARGET=x86_64 "${FPC_MAKE_ARGS[@]}" > /dev/null
     for T in "$FPC_TARGET" x86_64-win64; do
         if [[ -d "$FPC_SRC_DIR/rtl/units/$T" ]]; then
             echo "WARNING: $FPC_SRC_DIR/rtl/units/$T is still there after 'make clean';"

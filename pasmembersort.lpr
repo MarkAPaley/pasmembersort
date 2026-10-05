@@ -19,6 +19,12 @@ uses
   {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
   Classes, SysUtils, uSortTypes, uFileWorker, uCommandLine;
 
+const
+  { How long the report may wait on one file before saying, once, which
+    file it is waiting for -- so a very large unit holding up the
+    in-order report is not mistaken for a hang. }
+  StillWorkingAfterMs = 10000;
+
 type
   TPoolArray = array of TJobPoolThread;
 
@@ -37,6 +43,8 @@ var
   TotalWouldChange: Integer = 0;
   TotalGathered: Integer = 0;
   ActionWord: string = '';
+  WaitStart: QWord = 0;
+  StillWorkingShown: Boolean = False;
 
 { Prints one finished job's result line and log, and adds its counts to
   the run totals. }
@@ -75,6 +83,11 @@ begin
     Inc(TotalFailed);
   end;
   PrintLog(AJob.InputFile, AJob.Log);
+  { Redirected to a file or a pipe, standard output is block-buffered:
+    without this, a run that is stopped (or seems stuck) leaves a log
+    that ends partway through an earlier file's report, pointing at the
+    wrong file. }
+  Flush(Output);
 end;
 
 {$R *.res}
@@ -138,11 +151,24 @@ begin
   { Report in input order as jobs complete. A finished job is never
     touched by a pool thread again, so it can be freed here at once.
     A 1 ms sleep while waiting costs nothing measurable next to parsing
-    a file, and avoids TThread.WaitFor's 100 ms polling granularity. }
+    a file, and avoids TThread.WaitFor's 100 ms polling granularity.
+    If one file keeps the report waiting for long, say which -- once,
+    on standard error, so it never ends up inside a redirected log. }
   for J := 0 to High(Jobs) do
   begin
+    WaitStart := GetTickCount64;
+    StillWorkingShown := False;
     while not Jobs[J].Done do
+    begin
+      if (not StillWorkingShown) and (GetTickCount64 - WaitStart >= StillWorkingAfterMs) then
+      begin
+        WriteLn(StdErr, UTF8Encode('(still working on ' + string(Jobs[J].InputFile)
+          + ' -- a very large unit can take a while)'));
+        Flush(StdErr);
+        StillWorkingShown := True;
+      end;
       Sleep(1);
+    end;
     ReportJob(Jobs[J]);
     FreeAndNil(Jobs[J]);
   end;

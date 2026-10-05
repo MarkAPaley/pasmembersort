@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <ProjectSession>
+    <Version Value="13"/>
+    <ManyBuildModesSelection Value="Linux,Windows"/>
+    <BuildModes Active="Windows"/>
+    <Units>
+      <Unit>
+        <Filename Value="pasmembersort.lpr"/>
+        <Loaded Value="True"/>
+        <UsageCount Value="21"/>
+        <TopLine Value="5"/>
+        <CursorPos Y="21"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uCommandLine.pas"/>
+        <Loaded Value="True"/>
+        <UsageCount Value="21"/>
+        <EditorIndex Value="2"/>
+        <TopLine Value="357"/>
+        <CursorPos X="18" Y="174"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uFileEncoding.pas"/>
+        <Loaded Value="True"/>
+        <UsageCount Value="21"/>
+        <EditorIndex Value="5"/>
+        <TopLine Value="126"/>
+        <CursorPos X="15" Y="138"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uFileWorker.pas"/>
+        <Loaded Value="True"/>
+        <UsageCount Value="20"/>
+        <EditorIndex Value="3"/>
+        <TopLine Value="146"/>
+        <CursorPos X="14" Y="163"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uImplSorter.pas"/>
+        <UsageCount Value="20"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uLicense.pas"/>
+        <Loaded Value="True"/>
+        <UsageCount Value="20"/>
+        <IsVisibleTab Value="True"/>
+        <EditorIndex Value="4"/>
+        <TopLine Value="59"/>
+        <CursorPos X="48" Y="64"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uMemberSorter.pas"/>
+        <UsageCount Value="20"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uPasLexer.pas"/>
+        <UsageCount Value="20"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uPasMemberParser.pas"/>
+        <UsageCount Value="20"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uSortTypes.pas"/>
+        <UsageCount Value="20"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uSourceRewriter.pas"/>
+        <UsageCount Value="20"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uVerify.pas"/>
+        <UsageCount Value="20"/>
+      </Unit>
+      <Unit>
+        <Filename Value="/home/mark/fpcupdeluxe/fpcupdeluxe/lazarus/components/lazcontrols/lvlgraphctrl.pas"/>
+        <UnitName Value="LvlGraphCtrl"/>
+        <Loaded Value="True"/>
+        <UsageCount Value="11"/>
+        <EditorIndex Value="1"/>
+        <TopLine Value="165"/>
+        <CursorPos X="26" Y="191"/>
+      </Unit>
+    </Units>
+    <JumpHistory HistoryIndex="5">
+      <Position>
+        <Filename Value="pasmembersort.lpr"/>
+        <Caret Line="19" TopLine="10"/>
+      </Position>
+      <Position>
+        <Filename Value="pasmembersort.lpr"/>
+        <Caret Line="21" Column="25" TopLine="5"/>
+      </Position>
+      <Position>
+        <Filename Value="/home/mark/fpcupdeluxe/fpcupdeluxe/lazarus/components/lazcontrols/lvlgraphctrl.pas"/>
+        <Caret Line="191" Column="35" TopLine="175"/>
+      </Position>
+      <Position>
+        <Filename Value="uFileWorker.pas"/>
+        <Caret Line="179" Column="27" TopLine="155"/>
+      </Position>
+      <Position>
+        <Filename Value="uFileEncoding.pas"/>
+        <Caret Line="138" Column="15" TopLine="126"/>
+      </Position>
+      <Position>
+        <Filename Value="uFileWorker.pas"/>
+        <Caret Line="182" Column="28" TopLine="162"/>
+      </Position>
+    </JumpHistory>
+    <RunParams>
+      <FormatVersion Value="2"/>
+      <Modes ActiveMode=""/>
+    </RunParams>
+  </ProjectSession>
+</CONFIG>

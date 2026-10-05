@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <ProjectOptions>
+    <Version Value="13"/>
+    <General>
+      <Flags>
+        <MainUnitHasCreateFormStatements Value="False"/>
+        <MainUnitHasTitleStatement Value="False"/>
+        <MainUnitHasScaledStatement Value="False"/>
+      </Flags>
+      <SessionStorage Value="InProjectDir"/>
+      <Title Value="pasmembersort"/>
+      <UseAppBundle Value="False"/>
+      <ResourceType Value="res"/>
+    </General>
+    <VersionInfo>
+      <UseVersionInfo Value="True"/>
+      <AutoIncrementBuild Value="True"/>
+      <MajorVersionNr Value="1"/>
+      <BuildNr Value="5"/>
+      <StringTable FileDescription="Alphabetizes class/record members in Object Pascal units" InternalName="pasmembersort" LegalCopyright="Copyright (C) 2026 Mark A. Paley. GNU GPL version 2 or later." OriginalFilename="pasmembersort.exe" ProductName="PasMemberSort"/>
+    </VersionInfo>
+    <BuildModes>
+      <Item Name="Linux" Default="True"/>
+      <Item Name="Windows">
+        <CompilerOptions>
+          <Version Value="11"/>
+          <Target>
+            <Filename Value="releases/pasmembersort"/>
+          </Target>
+          <SearchPaths>
+            <IncludeFiles Value="$(ProjOutDir)"/>
+            <UnitOutputDirectory Value="lib/$(TargetCPU)-$(TargetOS)"/>
+          </SearchPaths>
+          <CodeGeneration>
+            <Checks>
+              <IOChecks Value="True"/>
+              <RangeChecks Value="True"/>
+              <OverflowChecks Value="True"/>
+            </Checks>
+            <TargetCPU Value="x86_64"/>
+            <TargetOS Value="win64"/>
+          </CodeGeneration>
+          <Linking>
+            <Debugging>
+              <GenerateDebugInfo Value="False"/>
+              <UseLineInfoUnit Value="False"/>
+            </Debugging>
+          </Linking>
+          <Other>
+            <CustomOptions Value="-Xs"/>
+          </Other>
+        </CompilerOptions>
+      </Item>
+    </BuildModes>
+    <PublishOptions>
+      <Version Value="2"/>
+      <UseFileFilters Value="True"/>
+    </PublishOptions>
+    <RunParams>
+      <FormatVersion Value="2"/>
+    </RunParams>
+    <Units>
+      <Unit>
+        <Filename Value="pasmembersort.lpr"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uCommandLine.pas"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uFileEncoding.pas"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uFileWorker.pas"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uImplSorter.pas"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uLicense.pas"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uMemberSorter.pas"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uPasLexer.pas"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uPasMemberParser.pas"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uSortTypes.pas"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uSourceRewriter.pas"/>
+      </Unit>
+      <Unit>
+        <Filename Value="uVerify.pas"/>
+      </Unit>
+    </Units>
+  </ProjectOptions>
+  <CompilerOptions>
+    <Version Value="11"/>
+    <Target>
+      <Filename Value="releases/pasmembersort"/>
+    </Target>
+    <SearchPaths>
+      <IncludeFiles Value="$(ProjOutDir)"/>
+      <UnitOutputDirectory Value="lib/$(TargetCPU)-$(TargetOS)"/>
+    </SearchPaths>
+    <CodeGeneration>
+      <Checks>
+        <IOChecks Value="True"/>
+        <RangeChecks Value="True"/>
+        <OverflowChecks Value="True"/>
+      </Checks>
+      <TargetOS Value="linux"/>
+    </CodeGeneration>
+    <Linking>
+      <Debugging>
+        <GenerateDebugInfo Value="False"/>
+        <UseLineInfoUnit Value="False"/>
+      </Debugging>
+    </Linking>
+    <Other>
+      <CustomOptions Value="-Xs"/>
+      <ExecuteAfter>
+        <Command Value="/bin/sh $(ProjPath)postbuild.sh"/>
+        <CompileReasons Run="False"/>
+      </ExecuteAfter>
+    </Other>
+  </CompilerOptions>
+</CONFIG>

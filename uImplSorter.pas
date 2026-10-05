@@ -132,38 +132,95 @@ function DependencySort(APlan: TImplPlan; const AIdx: TIntArray): TIntArray;
 var
   N: Integer = 0;
   Placed: array of Boolean;
+  { Pending[C]: how many routines C must follow (earlier routines of
+    the run that declare a name C uses) are not placed yet. C is ready
+    exactly when it is 0. }
+  Pending: TIntArray;
+  { Followers[D]: the routines that must follow D. }
+  Followers: array of TIntArray;
+  Declared: TNameIndex;
   Count: Integer = 0;
   C: Integer = 0;
   D: Integer = 0;
+  K: Integer = 0;
+  NI: Integer = 0;
+  P: Integer = 0;
+  Q: Integer = 0;
   Best: Integer = 0;
-  Ready: Boolean = False;
+  Refs: UnicodeString = '';
+  Name: UnicodeString = '';
+  Seen: TIntArray;
 begin
   N := Length(AIdx);
   Result := Default(TIntArray);
   SetLength(Result, N);
   Placed := nil;
   SetLength(Placed, N);
+  Pending := Default(TIntArray);
+  SetLength(Pending, N);
+  Followers := nil;
+  SetLength(Followers, N);
+  Seen := Default(TIntArray);
+  SetLength(Seen, N);
   for C := 0 to N - 1 do
   begin
     Placed[C] := False;
+    Pending[C] := 0;
+    Seen[C] := -1;
     APlan.Items[AIdx[C]].SortKey := AsciiUpper(APlan.Items[AIdx[C]].RoutineName) + USep
       + PadNum(APlan.Items[AIdx[C]].OriginalIndex, 7);
   end;
+  { C must follow D (D < C) when C references a name D declares -- what
+    FirstSharedName(D, C) <> '' tests. Index every declared name once,
+    then look up each name C references, instead of testing every pair
+    on every step (cubic for a long run of free routines). }
+  Declared := TNameIndex.Create;
+  try
+    for D := 0 to N - 1 do
+      for K := 0 to High(APlan.Items[AIdx[D]].DeclaredNames) do
+        Declared.Add(AsciiUpper(APlan.Items[AIdx[D]].DeclaredNames[K]), D);
+    Declared.Build;
+    for C := 0 to N - 1 do
+    begin
+      Refs := APlan.Items[AIdx[C]].RefNames;
+      { RefNames is ",NAME1,NAME2,": walk its names. }
+      P := 2;
+      while P <= Length(Refs) do
+      begin
+        Q := P;
+        while (Q <= Length(Refs)) and (Refs[Q] <> ',') do
+          Inc(Q);
+        if Q > P then
+        begin
+          Name := Copy(Refs, P, Q - P);
+          NI := Declared.FindFirst(Name);
+          while (NI >= 0) and (NI < Declared.Count) and (Declared.KeyAt(NI) = Name) do
+          begin
+            D := Declared.ValueAt(NI);
+            Inc(NI);
+            if (D < C) and (Seen[D] <> C) then
+            begin
+              Seen[D] := C;
+              Inc(Pending[C]);
+              SetLength(Followers[D], Length(Followers[D]) + 1);
+              Followers[D][High(Followers[D])] := C;
+            end;
+          end;
+        end;
+        P := Q + 1;
+      end;
+    end;
+  finally
+    Declared.Free;
+  end;
   for Count := 0 to N - 1 do
   begin
+    { Among the ready routines, the smallest SortKey (keys are unique:
+      they end in the routine's original index). }
     Best := -1;
     for C := 0 to N - 1 do
     begin
-      if Placed[C] then
-        Continue;
-      Ready := True;
-      for D := 0 to C - 1 do
-        if (not Placed[D]) and (FirstSharedName(APlan.Items[AIdx[D]], APlan.Items[AIdx[C]]) <> '') then
-        begin
-          Ready := False;
-          Break;
-        end;
-      if not Ready then
+      if Placed[C] or (Pending[C] > 0) then
         Continue;
       if (Best < 0) or (APlan.Items[AIdx[C]].SortKey < APlan.Items[AIdx[Best]].SortKey) then
         Best := C;
@@ -179,6 +236,8 @@ begin
     end;
     Placed[Best] := True;
     Result[Count] := AIdx[Best];
+    for K := 0 to High(Followers[Best]) do
+      Dec(Pending[Followers[Best][K]]);
   end;
 end;
 
@@ -234,23 +293,73 @@ begin
   Result := PadNum(RoleRank, 1) + USep + NamePart + USep + PadNum(AItem.OriginalIndex, 7);
 end;
 
-{ Stable insertion sort of item indices by each item's SortKey. }
+{ Stable sort of item indices by each item's SortKey (a bottom-up
+  merge sort: the same order an insertion sort gives, but O(n log n),
+  since one slot can hold thousands of methods). }
 procedure SortIndicesByKey(APlan: TImplPlan; var AIdx: TIntArray);
 var
+  Tmp: TIntArray;
+  N: Integer = 0;
+  Width: Integer = 0;
+  Lo: Integer = 0;
+  Mid: Integer = 0;
+  Hi: Integer = 0;
   I: Integer = 0;
   J: Integer = 0;
-  Temp: Integer = 0;
+  K: Integer = 0;
 begin
-  for I := 1 to High(AIdx) do
+  N := Length(AIdx);
+  if N < 2 then
+    Exit;
+  Tmp := Default(TIntArray);
+  SetLength(Tmp, N);
+  Width := 1;
+  while Width < N do
   begin
-    Temp := AIdx[I];
-    J := I - 1;
-    while (J >= 0) and (APlan.Items[AIdx[J]].SortKey > APlan.Items[Temp].SortKey) do
+    Lo := 0;
+    while Lo < N do
     begin
-      AIdx[J + 1] := AIdx[J];
-      Dec(J);
+      Mid := Lo + Width;
+      if Mid > N then
+        Mid := N;
+      Hi := Lo + 2 * Width;
+      if Hi > N then
+        Hi := N;
+      I := Lo;
+      J := Mid;
+      K := Lo;
+      while (I < Mid) and (J < Hi) do
+      begin
+        { Take from the right half only when strictly smaller: stable. }
+        if APlan.Items[AIdx[J]].SortKey < APlan.Items[AIdx[I]].SortKey then
+        begin
+          Tmp[K] := AIdx[J];
+          Inc(J);
+        end
+        else
+        begin
+          Tmp[K] := AIdx[I];
+          Inc(I);
+        end;
+        Inc(K);
+      end;
+      while I < Mid do
+      begin
+        Tmp[K] := AIdx[I];
+        Inc(I);
+        Inc(K);
+      end;
+      while J < Hi do
+      begin
+        Tmp[K] := AIdx[J];
+        Inc(J);
+        Inc(K);
+      end;
+      Lo := Hi;
     end;
-    AIdx[J + 1] := Temp;
+    for I := 0 to N - 1 do
+      AIdx[I] := Tmp[I];
+    Width := Width * 2;
   end;
 end;
 
@@ -268,7 +377,7 @@ begin
     begin
       J := I;
       while (J + 1 <= High(APlan.Items)) and IsSortableRoutine(APlan.Items[J + 1])
-        and UnicodeSameText(APlan.Items[J + 1].OwnerClass, APlan.Items[I].OwnerClass) do
+        and SameIdent(APlan.Items[J + 1].OwnerClass, APlan.Items[I].OwnerClass) do
         Inc(J);
       if J > I then
       begin
@@ -310,13 +419,17 @@ type
 { Interface type-declaration order (FindTypeBlocks returns blocks in
   file order, so a type declared in the implementation section ranks
   after every interface type); classes with no parsed declaration rank
-  last, in order of first appearance. }
-function ComputeClassRank(const ABlocks: TTypeBlockArray; const AOwner: UnicodeString;
+  last, in order of first appearance. ABlockNames maps each block's
+  upper-cased type name to its index (type names and owners are ASCII
+  identifiers, so this finds exactly the first block a case-insensitive
+  scan of ABlocks would). }
+function ComputeClassRank(ABlockNames: TNameIndex; const AOwner: UnicodeString;
   AFirstItem: Integer; AOrder: TImplClassOrder): Integer;
 var
-  I: Integer = 0;
   Head: UnicodeString = '';
   DotPos: Integer = 0;
+  ByOwner: Integer = 0;
+  ByHead: Integer = 0;
 begin
   if AOrder = icoAppearance then
   begin
@@ -327,32 +440,34 @@ begin
   DotPos := Pos('.', Head);
   if DotPos > 0 then
     Head := Copy(Head, 1, DotPos - 1);
-  for I := 0 to High(ABlocks) do
-    if UnicodeSameText(ABlocks[I].TypeName, AOwner) or UnicodeSameText(ABlocks[I].TypeName, Head) then
-    begin
-      Result := I;
-      Exit;
-    end;
-  Result := 100000 + AFirstItem;
+  ByOwner := ABlockNames.FirstValue(AsciiUpper(AOwner), -1);
+  ByHead := ABlockNames.FirstValue(AsciiUpper(Head), -1);
+  { The first block matching either name. }
+  if (ByOwner >= 0) and ((ByHead < 0) or (ByOwner < ByHead)) then
+    Result := ByOwner
+  else if ByHead >= 0 then
+    Result := ByHead
+  else
+    Result := 100000 + AFirstItem;
 end;
 
-function FindClassInfo(const AClasses: TClassInfoArray; const AUpper: UnicodeString): Integer;
-var
-  I: Integer = 0;
+{ Index of the class whose UpperName is AUpper, or -1; AClassNames maps
+  UpperName to index and holds every class in AClasses. }
+function FindClassInfo(AClassNames: TNameIndex; const AUpper: UnicodeString): Integer;
 begin
-  Result := -1;
-  for I := 0 to High(AClasses) do
-    if AClasses[I].UpperName = AUpper then
-    begin
-      Result := I;
-      Exit;
-    end;
+  Result := AClassNames.FirstValue(AUpper, -1);
 end;
 
 procedure PlanSyncMode(APlan: TImplPlan; const ABlocks: TTypeBlockArray;
   const AOptions: TSortOptions; var ALog: TProcessLogArray);
 var
   ClassList: TClassInfoArray;
+  { UpperName -> index into ClassList. }
+  ClassNames: TNameIndex;
+  { Upper-cased type name -> index into ABlocks. }
+  BlockNames: TNameIndex;
+  { Per item: its class's index in ClassList (-1 for a non-method). }
+  ItemClass: TIntArray;
   I: Integer = 0;
   CI: Integer = 0;
   ZoneStart: Integer = 0;
@@ -364,25 +479,48 @@ var
     K: Integer = 0;
     U: UnicodeString = '';
     N: Integer = 0;
+    Seen: TNameIndex;
   begin
-    for K := 0 to High(APlan.Items) do
-      if APlan.Items[K].IsMethod then
-      begin
-        U := AsciiUpper(APlan.Items[K].OwnerClass);
-        if FindClassInfo(ClassList, U) < 0 then
+    for K := 0 to High(ABlocks) do
+      BlockNames.Add(AsciiUpper(ABlocks[K].TypeName), K);
+    BlockNames.Build;
+    { First pass: one entry per class, in order of first appearance. }
+    Seen := TNameIndex.Create;
+    try
+      for K := 0 to High(APlan.Items) do
+        if APlan.Items[K].IsMethod then
+          Seen.Add(AsciiUpper(APlan.Items[K].OwnerClass), K);
+      Seen.Build;
+      for K := 0 to High(APlan.Items) do
+        if APlan.Items[K].IsMethod then
         begin
+          U := AsciiUpper(APlan.Items[K].OwnerClass);
+          { Only the class's first method registers it. }
+          if Seen.FirstValue(U, -1) <> K then
+            Continue;
           N := Length(ClassList);
           SetLength(ClassList, N + 1);
           ClassList[N].UpperName := U;
           ClassList[N].DisplayName := APlan.Items[K].OwnerClass;
           ClassList[N].FirstItem := K;
-          ClassList[N].Rank := ComputeClassRank(ABlocks, APlan.Items[K].OwnerClass, K,
+          ClassList[N].Rank := ComputeClassRank(BlockNames, APlan.Items[K].OwnerClass, K,
             AOptions.ImplClassOrder);
           ClassList[N].ZoneCount := 0;
           ClassList[N].LastZone := -1;
           ClassList[N].FirstSplitReason := '';
+          ClassNames.Add(U, N);
         end;
-      end;
+    finally
+      Seen.Free;
+    end;
+    ClassNames.Build;
+    ItemClass := Default(TIntArray);
+    SetLength(ItemClass, Length(APlan.Items));
+    for K := 0 to High(APlan.Items) do
+      if APlan.Items[K].IsMethod then
+        ItemClass[K] := FindClassInfo(ClassNames, AsciiUpper(APlan.Items[K].OwnerClass))
+      else
+        ItemClass[K] := -1;
   end;
 
   procedure ProcessZone(A, B: Integer; AZoneNo: Integer; const APrevHardReason: UnicodeString);
@@ -403,7 +541,12 @@ var
     Shared: UnicodeString = '';
     Blocker: TImplItem;
     Members: TIntArray;
-    MemberCount: Integer = 0;
+    { Per slot: first and last original method, and the methods that
+      will sit in it once moves are done (see "Build each slot"). }
+    SlotFirst: TIntArray;
+    SlotLast: TIntArray;
+    SlotMemberCount: TIntArray;
+    SlotMembers: array of TIntArray;
     SlotKeepsMethods: array of Boolean;
     SlotCovered: array of Boolean;
     G: Integer = 0;
@@ -452,6 +595,10 @@ var
     FixedIdx := Default(TIntArray);
     SlotOf := Default(TIntArray);
     Target := Default(TIntArray);
+    SlotFirst := Default(TIntArray);
+    SlotLast := Default(TIntArray);
+    SlotMemberCount := Default(TIntArray);
+    SlotMembers := nil;
     SetLength(SlotOf, B - A + 1);
     SetLength(Target, B - A + 1);
     FixedCount := 0;
@@ -462,11 +609,13 @@ var
       else
       begin
         SlotOf[K - A] := -1;
-        SetLength(FixedIdx, FixedCount + 1);
+        if FixedCount >= Length(FixedIdx) then
+          SetLength(FixedIdx, 2 * FixedCount + 16);
         FixedIdx[FixedCount] := K;
         Inc(FixedCount);
       end;
     end;
+    SetLength(FixedIdx, FixedCount);
     NumSlots := FixedCount + 1;
     { Per-class method counts per slot, and each class's anchor slot. }
     Counts := nil;
@@ -480,7 +629,7 @@ var
     for K := A to B do
       if APlan.Items[K].IsMethod then
       begin
-        ClassIdx := FindClassInfo(ClassList, AsciiUpper(APlan.Items[K].OwnerClass));
+        ClassIdx := ItemClass[K];
         Inc(Counts[ClassIdx][SlotOf[K - A]]);
         if ClassList[ClassIdx].LastZone <> AZoneNo then
         begin
@@ -552,7 +701,7 @@ var
       Target[K - A] := SlotOf[K - A];
       if not APlan.Items[K].IsMethod then
         Continue;
-      ClassIdx := FindClassInfo(ClassList, AsciiUpper(APlan.Items[K].OwnerClass));
+      ClassIdx := ItemClass[K];
       S := Anchor[ClassIdx];
       if (S < 0) or (ClusterOfSlot[ClassIdx][SlotOf[K - A]] = AnchorCluster[ClassIdx]) then
         Continue;
@@ -642,35 +791,50 @@ var
       else
         Inc(F);
     end;
-    { Build each slot's new content. }
+    { Build each slot's new content. One pass over the zone collects,
+      per slot, its first/last original method and (in item order) the
+      methods that will end up in it -- rather than a pass per slot. }
+    SetLength(SlotFirst, NumSlots);
+    SetLength(SlotLast, NumSlots);
+    SetLength(SlotMemberCount, NumSlots);
+    SetLength(SlotMembers, NumSlots);
     for S := 0 to NumSlots - 1 do
     begin
-      FirstOrig := -1;
-      LastOrig := -1;
-      Members := Default(TIntArray);
-      MemberCount := 0;
-      for K := A to B do
-      begin
-        if not APlan.Items[K].IsMethod then
-          Continue;
-        if SlotOf[K - A] = S then
-        begin
-          if FirstOrig < 0 then
-            FirstOrig := K;
-          LastOrig := K;
-        end;
-        if Target[K - A] = S then
-        begin
-          ClassIdx := FindClassInfo(ClassList, AsciiUpper(APlan.Items[K].OwnerClass));
-          APlan.Items[K].SortKey := PadNum(ClassList[ClassIdx].Rank, 7) + USep
-            + ClassList[ClassIdx].UpperName + USep + RoutineRoleKey(APlan.Items[K]);
-          SetLength(Members, MemberCount + 1);
-          Members[MemberCount] := K;
-          Inc(MemberCount);
-        end;
-      end;
+      SlotFirst[S] := -1;
+      SlotLast[S] := -1;
+      SlotMemberCount[S] := 0;
+    end;
+    for K := A to B do
+      if APlan.Items[K].IsMethod then
+        Inc(SlotMemberCount[Target[K - A]]);
+    for S := 0 to NumSlots - 1 do
+    begin
+      SlotMembers[S] := Default(TIntArray);
+      SetLength(SlotMembers[S], SlotMemberCount[S]);
+      SlotMemberCount[S] := 0;
+    end;
+    for K := A to B do
+    begin
+      if not APlan.Items[K].IsMethod then
+        Continue;
+      S := SlotOf[K - A];
+      if SlotFirst[S] < 0 then
+        SlotFirst[S] := K;
+      SlotLast[S] := K;
+      S := Target[K - A];
+      ClassIdx := ItemClass[K];
+      APlan.Items[K].SortKey := PadNum(ClassList[ClassIdx].Rank, 7) + USep
+        + ClassList[ClassIdx].UpperName + USep + RoutineRoleKey(APlan.Items[K]);
+      SlotMembers[S][SlotMemberCount[S]] := K;
+      Inc(SlotMemberCount[S]);
+    end;
+    for S := 0 to NumSlots - 1 do
+    begin
+      FirstOrig := SlotFirst[S];
+      LastOrig := SlotLast[S];
       if (FirstOrig < 0) or SlotCovered[S] then
         Continue;
+      Members := SlotMembers[S];
       SortIndicesByKey(APlan, Members);
       AddGroupIfChanged(APlan, FirstOrig, LastOrig, Members);
     end;
@@ -678,6 +842,9 @@ var
 
 begin
   ClassList := Default(TClassInfoArray);
+  ClassNames := TNameIndex.Create;
+  BlockNames := TNameIndex.Create;
+  try
   RegisterClasses;
   ZoneStart := 0;
   ZoneNo := 0;
@@ -697,6 +864,10 @@ begin
         + UnicodeString(IntToStr(ClassList[CI].ZoneCount))
         + ' separate stretches (divided by, e.g., ' + ClassList[CI].FirstSplitReason
         + '); each stretch was gathered and sorted on its own.');
+  finally
+    BlockNames.Free;
+    ClassNames.Free;
+  end;
 end;
 
 procedure PlanImplementation(APlan: TImplPlan; const ABlocks: TTypeBlockArray;
