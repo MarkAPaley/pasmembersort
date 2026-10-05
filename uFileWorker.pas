@@ -1,0 +1,456 @@
+{ uFileWorker.pas
+  Carries input files through the pipeline -- read -> parse -> sort ->
+  rewrite -> write -- on a pool of worker threads.
+
+  Each input file is one TFileJob. A fixed pool of TJobPoolThread
+  workers (--threads of them) shares one job counter: each worker
+  claims the next unclaimed job with an atomic increment, runs it, marks
+  it Done, and claims the next, until none are left. Sorting a single
+  class is fast, but sorting a batch of many units in parallel is not --
+  that is where the threads pay for themselves -- and a pool of a few
+  workers, rather than one thread per file, keeps a run over tens of
+  thousands of files cheap. The main program reports and frees each job
+  in input order as soon as it is Done; a pool thread never touches a
+  job again after marking it Done, so that is safe at any moment.
+
+  Before anything is written, every result is checked twice:
+    1. uVerify confirms the output holds exactly the same tokens as the
+       input (a pure rearrangement: nothing lost, nothing duplicated).
+       If not, the file is reported as FAILED and nothing is written.
+    2. The whole pipeline is run again on its own output, which must
+       come back unchanged (sorting is idempotent). If it does not, the
+       file is still written -- nothing was lost -- but a warning is
+       logged, since it points at an unstable ordering decision. }
+unit uFileWorker;
+
+{$mode objfpc}{$H+}{$J-}
+
+interface
+
+uses
+  Classes, SysUtils, uSortTypes, uFileEncoding, uPasMemberParser, uMemberSorter,
+  uImplSorter, uSourceRewriter, uVerify;
+
+type
+  TProcessStats = record
+    TypeBlocksSorted: Integer;
+    TypeBlocksSkipped: Integer;
+    ImplGroupsReordered: Integer;
+    ImplRoutinesGathered: Integer;
+  end;
+
+  { Runs the full parse -> sort -> plan -> rewrite pipeline on one
+    unit's source text (LF line endings) and returns the result. Pure:
+    touches no files. }
+function ProcessSource(const Source: UnicodeString; const AOptions: TSortOptions;
+  var ALog: TProcessLogArray; out AStats: TProcessStats): UnicodeString;
+
+type
+  { One input file's trip through the pipeline, and its results. The
+    main program creates it, whichever pool thread claims it calls Run
+    and then MarkDone, and the main program reads the results and frees
+    it once Done is True. }
+  TFileJob = class(TObject)
+  private
+    FDiffText: UnicodeString;
+    { 0 while the job is pending or running, 1 once it is finished;
+      only ever accessed atomically (see MarkDone and GetDone). }
+    FDone: LongInt;
+    FImplRoutinesGathered: Integer;
+    FImplRunsSorted: Integer;
+    FInputFile: UnicodeString;
+    FLog: TProcessLogArray;
+    FOptions: TSortOptions;
+    FOutputFile: UnicodeString;
+    FSuccess: Boolean;
+    FTypeBlocksSkipped: Integer;
+    FTypeBlocksSorted: Integer;
+    FWouldChange: Boolean;
+    function GetDone: Boolean;
+
+  public
+    constructor Create(const AInputFile: UnicodeString; const AOptions: TSortOptions);
+    { Called by the pool thread as its very last access to the job: once
+      Done reads True, the main program may free the job at any moment.
+      The atomic exchange also makes every result written by Run
+      visible to the main thread before Done does. }
+    procedure MarkDone;
+    { Records a failure that escaped Run itself, so the job is still
+      reported (as FAILED, with the message) instead of being lost. }
+    procedure RecordFailure(const AMessage: UnicodeString);
+    { Runs the whole pipeline for this file and stores the results.
+      Every error is caught and logged; Success says how it went. }
+    procedure Run;
+    { Populated only when Options.ShowDiff is set: a unified-style,
+      line-based diff between the original and the would-be sorted
+      source, ready to print. Empty if ShowDiff is False or if
+      WouldChange is False. }
+    property DiffText: UnicodeString read FDiffText;
+    { True once the job has finished (successfully or not) and no pool
+      thread will touch it again. Safe to poll from any thread. }
+    property Done: Boolean read GetDone;
+    property ImplRoutinesGathered: Integer read FImplRoutinesGathered;
+    property ImplRunsSorted: Integer read FImplRunsSorted;
+    property InputFile: UnicodeString read FInputFile;
+    property Log: TProcessLogArray read FLog;
+    property OutputFile: UnicodeString read FOutputFile;
+    property Success: Boolean read FSuccess;
+    property TypeBlocksSkipped: Integer read FTypeBlocksSkipped;
+    property TypeBlocksSorted: Integer read FTypeBlocksSorted;
+    { True if sorting would change (or did change) the file's content.
+      Meaningful in every mode, but this is the property callers care
+      about specifically for --dry-run/--diff, where WriteSourceFile is
+      never called and OutputFile/Success alone can't answer "did this
+      file actually need sorting?". }
+    property WouldChange: Boolean read FWouldChange;
+  end;
+
+  TFileJobArray = array of TFileJob;
+
+  { One worker of the pool. All workers share the job array and one
+    counter of claimed jobs; each keeps claiming the next unclaimed job
+    (an atomic increment of that counter) and running it until none are
+    left, then ends. }
+  TJobPoolThread = class(TThread)
+  private
+    FJobs: TFileJobArray;
+    FNextJob: PLongInt;
+
+  protected
+    procedure Execute; override;
+
+  public
+    { AJobs is shared, not copied: the main program frees finished jobs
+      (and nils their slots) while the pool is still running. ANextJob
+      points at the pool's shared counter, which must start at 0. The
+      thread is created suspended; call Start. }
+    constructor Create(const AJobs: TFileJobArray; ANextJob: PLongInt);
+  end;
+
+implementation
+
+function BuildOutputFileName(const AInputFile, ASuffix: UnicodeString): UnicodeString;
+var
+  Ext: UnicodeString = '';
+  Base: UnicodeString = '';
+begin
+  Ext := UnicodeString(ExtractFileExt(string(AInputFile)));
+  Base := Copy(AInputFile, 1, Length(AInputFile) - Length(Ext));
+  { Re-running pasmembersort on its own previous output (e.g.
+    "uWidget_sorted.pas") should overwrite that same file again, not
+    pile up "uWidget_sorted_sorted.pas" -- these outputs are expendable
+    and regenerable, not something to keep incrementally-numbered
+    copies of. If the base name already ends with the suffix, don't
+    append it a second time. }
+  if (ASuffix <> '') and (Length(Base) >= Length(ASuffix))
+    and (Copy(Base, Length(Base) - Length(ASuffix) + 1, Length(ASuffix)) = ASuffix) then
+    Result := Base + Ext
+  else
+    Result := Base + ASuffix + Ext;
+end;
+
+{ Builds a minimal unified-style line diff between AOldLines and
+  ANewLines using the classic longest-common-subsequence table: LCS[I,
+  J] holds the LCS length of AOldLines[0..I-1] and ANewLines[0..J-1].
+  This is the standard textbook O(N*M) LCS diff. Output uses "+"/"-"
+  line prefixes and a leading "@@ file @@" header, deliberately simple
+  rather than full unified-diff hunk-header format, since this is
+  meant for a human skimming --diff output in a terminal, not for
+  feeding to `patch`. }
+function BuildUnifiedDiff(const AFileLabel: UnicodeString;
+  const AOldLines, ANewLines: TStringArray): UnicodeString;
+type
+  TLCSArray = array of array of Integer;
+var
+  N, M: Integer;
+  LCS: TLCSArray;
+  I, J: Integer;
+  SB: TUnicodeStringBuilder;
+  OutLines: TStringArray;
+  OutCount: Integer = 0;
+
+  procedure AddOut(const S: UnicodeString);
+  begin
+    SetLength(OutLines, OutCount + 1);
+    OutLines[OutCount] := S;
+    Inc(OutCount);
+  end;
+
+begin
+  N := Length(AOldLines);
+  M := Length(ANewLines);
+  LCS:= Default(TLCSArray);
+  SetLength(LCS, N + 1);
+  for I := 0 to N do
+    SetLength(LCS[I], M + 1);
+  for I := N - 1 downto 0 do
+    for J := M - 1 downto 0 do
+      if AOldLines[I] = ANewLines[J] then
+        LCS[I][J] := LCS[I + 1][J + 1] + 1
+      else if LCS[I + 1][J] >= LCS[I][J + 1] then
+        LCS[I][J] := LCS[I + 1][J]
+      else
+        LCS[I][J] := LCS[I][J + 1];
+  OutLines := Default(TStringArray);
+  I := 0;
+  J := 0;
+  while (I < N) and (J < M) do
+  begin
+    if AOldLines[I] = ANewLines[J] then
+    begin
+      Inc(I);
+      Inc(J);
+    end
+    else if LCS[I + 1][J] >= LCS[I][J + 1] then
+    begin
+      AddOut('-' + AOldLines[I]);
+      Inc(I);
+    end
+    else
+    begin
+      AddOut('+' + ANewLines[J]);
+      Inc(J);
+    end;
+  end;
+  while I < N do
+  begin
+    AddOut('-' + AOldLines[I]);
+    Inc(I);
+  end;
+  while J < M do
+  begin
+    AddOut('+' + ANewLines[J]);
+    Inc(J);
+  end;
+  SB := TUnicodeStringBuilder.Create;
+  try
+    SB.Append('@@ ' + AFileLabel + ' @@' + sLineBreak);
+    for I := 0 to OutCount - 1 do
+    begin
+      SB.Append(OutLines[I]);
+      SB.Append(sLineBreak);
+    end;
+    Result := UnicodeString(SB.ToString);
+  finally
+    SB.Free;
+  end;
+end;
+
+{ Splits AText (LF-only line endings, as produced by ReadSourceFile)
+  into an array of lines with the line breaks stripped, for line-based
+  diffing. A trailing empty "line" after a final LF is dropped so a
+  file ending in a newline doesn't show a spurious empty final line in
+  the diff -- matching how every ordinary text-file diff tool treats
+  a trailing newline. }
+function SplitLines(const AText: UnicodeString): TStringArray;
+var
+  Parts: TStringArray;
+  Count: Integer = 0;
+  Start: Integer = 0;
+  I: Integer = 0;
+  Len: Integer = 0;
+begin
+  Len := Length(AText);
+  Parts := Default(TStringArray);
+  Count := 0;
+  Start := 1;
+  I := 1;
+  while I <= Len do
+  begin
+    if AText[I] = #10 then
+    begin
+      SetLength(Parts, Count + 1);
+      Parts[Count] := Copy(AText, Start, I - Start);
+      Inc(Count);
+      Start := I + 1;
+    end;
+    Inc(I);
+  end;
+  if Start <= Len then
+  begin
+    SetLength(Parts, Count + 1);
+    Parts[Count] := Copy(AText, Start, Len - Start + 1);
+    Inc(Count);
+  end;
+  Result := Parts;
+end;
+
+constructor TFileJob.Create(const AInputFile: UnicodeString; const AOptions: TSortOptions);
+begin
+  inherited Create;
+  FInputFile := AInputFile;
+  FOptions := AOptions;
+  FLog := Default(TProcessLogArray);
+  FSuccess := False;
+  FOutputFile := '';
+  FTypeBlocksSorted := 0;
+  FTypeBlocksSkipped := 0;
+  FImplRunsSorted := 0;
+  FImplRoutinesGathered := 0;
+  FWouldChange := False;
+  FDiffText := '';
+  FDone := 0;
+end;
+
+function TFileJob.GetDone: Boolean;
+begin
+  { An atomic read (compare-and-swap with itself) carries the memory
+    barrier that makes the results written before MarkDone visible to
+    the reading thread. }
+  Result := InterlockedCompareExchange(FDone, 0, 0) <> 0;
+end;
+
+procedure TFileJob.MarkDone;
+begin
+  InterlockedExchange(FDone, 1);
+end;
+
+procedure TFileJob.RecordFailure(const AMessage: UnicodeString);
+begin
+  FSuccess := False;
+  AddLogEntry(FLog, lkError, AMessage);
+end;
+
+procedure TFileJob.Run;
+var
+  EncInfo: TFileEncodingInfo;
+  Source: UnicodeString = '';
+  NewSource: UnicodeString = '';
+  SecondPass: UnicodeString = '';
+  Stats: TProcessStats;
+  SecondStats: TProcessStats;
+  ScratchLog: TProcessLogArray;
+  Problem: UnicodeString = '';
+begin
+  EncInfo := Default(TFileEncodingInfo);
+  Stats := Default(TProcessStats);
+  SecondStats := Default(TProcessStats);
+  ScratchLog := Default(TProcessLogArray);
+  try
+    Source := ReadSourceFile(FInputFile, EncInfo);
+    if EncInfo.Legacy8Bit then
+      AddLogEntry(FLog, lkInfo, 'This file is not valid UTF-8 (probably a legacy code page such '
+        + 'as CP437, CP850 or Windows-1252); its non-ASCII bytes are kept exactly as they are, '
+        + 'byte for byte, rather than converted.');
+    NewSource := ProcessSource(Source, FOptions, FLog, Stats);
+    FTypeBlocksSorted := Stats.TypeBlocksSorted;
+    FTypeBlocksSkipped := Stats.TypeBlocksSkipped;
+    FImplRunsSorted := Stats.ImplGroupsReordered;
+    FImplRoutinesGathered := Stats.ImplRoutinesGathered;
+    FWouldChange := NewSource <> Source;
+    FOutputFile := BuildOutputFileName(FInputFile, FOptions.OutputSuffix);
+    if FWouldChange then
+    begin
+      if not VerifySameTokens(Source, NewSource, Problem) then
+      begin
+        AddLogEntry(FLog, lkError, 'Verification failed -- ' + Problem
+          + '. Nothing was written for this file; please report this as a bug.');
+        FSuccess := False;
+        Exit;
+      end;
+      SecondPass := ProcessSource(NewSource, FOptions, ScratchLog, SecondStats);
+      if SecondPass <> NewSource then
+        AddLogEntry(FLog, lkWarning, 'Sorting this file a second time would change it again '
+          + '(the result is not stable); the first result was still verified as a pure '
+          + 'rearrangement and written. Please report this.');
+    end;
+    if FOptions.ShowDiff and FWouldChange then
+      FDiffText := BuildUnifiedDiff(FInputFile, SplitLines(Source), SplitLines(NewSource));
+    { --dry-run (and, implicitly, --diff, which is only useful as a
+      preview and would be pointless if it also wrote a file) never
+      touches the filesystem beyond the read above -- parsing, sorting,
+      and rewriting all still run in full, since that's the only way to
+      know whether -- and how -- the file would change. }
+    if not (FOptions.DryRun or FOptions.ShowDiff) then
+      WriteSourceFile(FOutputFile, NewSource, EncInfo);
+    FSuccess := True;
+  except
+    on E: Exception do
+    begin
+      FSuccess := False;
+      AddLogEntry(FLog, lkError, UnicodeString(E.Message));
+    end;
+  end;
+end;
+
+constructor TJobPoolThread.Create(const AJobs: TFileJobArray; ANextJob: PLongInt);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FJobs := AJobs;
+  FNextJob := ANextJob;
+end;
+
+procedure TJobPoolThread.Execute;
+var
+  Idx: LongInt = 0;
+  Job: TFileJob;
+begin
+  while not Terminated do
+  begin
+    { InterlockedIncrement returns the new value: the first claim on a
+      counter starting at 0 gets job 0. }
+    Idx := InterlockedIncrement(FNextJob^) - 1;
+    if Idx > High(FJobs) then
+      Break;
+    Job := FJobs[Idx];
+    try
+      try
+        Job.Run;
+      except
+        { Run catches every Exception itself; this only guards against
+          anything that still escapes, so the job is reported as failed
+          instead of the pool thread dying with it. }
+        on E: Exception do
+          Job.RecordFailure('Unexpected error: ' + UnicodeString(E.Message));
+        else
+          Job.RecordFailure('Unexpected error.');
+      end;
+    finally
+      { Last access to Job: from here on the main program may free it. }
+      Job.MarkDone;
+    end;
+  end;
+end;
+
+function ProcessSource(const Source: UnicodeString; const AOptions: TSortOptions;
+  var ALog: TProcessLogArray; out AStats: TProcessStats): UnicodeString;
+var
+  Blocks: TTypeBlockArray;
+  Plan: TImplPlan;
+  ImplBailout: UnicodeString = '';
+  I: Integer = 0;
+begin
+  AStats := Default(TProcessStats);
+  Blocks := Default(TTypeBlockArray);
+  Plan := TImplPlan.Create;
+  try
+    Blocks := FindTypeBlocks(Source);
+    DetectImplementationCaseMismatches(Source, Blocks);
+    for I := 0 to High(Blocks) do
+      if Blocks[I].Supported then
+        SortTypeBlock(Blocks[I], AOptions);
+    { SortTypeBlock itself may decline a block (e.g. when a record's
+      field order could not be preserved), so count afterwards. }
+    for I := 0 to High(Blocks) do
+      if Blocks[I].Supported then
+        Inc(AStats.TypeBlocksSorted)
+      else
+        Inc(AStats.TypeBlocksSkipped);
+    if ParseImplementationSection(Source, Blocks, Plan, ImplBailout) then
+    begin
+      PlanImplementation(Plan, Blocks, AOptions, ALog);
+      AStats.ImplGroupsReordered := Plan.GroupsReordered;
+      AStats.ImplRoutinesGathered := Plan.RoutinesGathered;
+    end
+    else
+      AddLogEntry(ALog, lkWarning, 'Implementation section left unchanged: ' + ImplBailout + '.');
+    Result := RewriteSource(Source, Blocks, Plan, ALog);
+  finally
+    Plan.Free;
+    for I := 0 to High(Blocks) do
+      Blocks[I].Free;
+  end;
+end;
+
+end.

@@ -1,0 +1,50 @@
+{
+  pasmembersort - alphabetize FPC Object Pascal .pas files
+  https://gitlab.com/MarkAPaley/pasmembersort
+
+  Copyright (C) 2026 Mark A. Paley
+
+  This program is free software; you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation; either version 2 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program; if not, see
+  <https://www.gnu.org/licenses/old-licenses/gpl-2.0.html>.
+}
+
+----------------------------------------------------------------------
+Main program usage (add uLicense to the uses clause, then at the top
+of the main begin..end block, before normal argument processing):
+
+  if HasOption('--license') then
+  begin
+    ShowLicense;
+    Halt(0);
+  end;
+  if HasOption('--version') then
+  begin
+    ShowVersion('1.0.0');   // pass your real version string/const
+    Halt(0);
+  end;
+
+Also add both options to your --help output, and end --help with the
+GNU-style footer (bug-report and home-page lines):
+
+  --license    show copyright and license terms, then exit
+  --version    show version information, then exit
+
+  ...
+  WriteLn;
+  WriteLn(UTF8Encode(HelpFooter));
+
+which prints:
+
+  Report bugs to: <https://gitlab.com/MarkAPaley/pasmembersort/-/issues>
+  pasmembersort home page: <https://gitlab.com/MarkAPaley/pasmembersort>

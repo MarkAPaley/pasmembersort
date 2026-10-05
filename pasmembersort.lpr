@@ -1,0 +1,169 @@
+{ pasmembersort.lpr
+  Command-line entry point. Option parsing, wildcard expansion, the
+  help/version/license screens and the run header/footer live in
+  uCommandLine.pas (the notice text itself in uLicense.pas); this file
+  only runs the worker threads and prints the summary. See README.md
+  (or run "pasmembersort --help") for usage, and license.txt (or run
+  "pasmembersort --license") for the license.
+
+  Each input file becomes a TFileJob; a pool of --threads worker
+  threads (see uFileWorker) runs them, while this main thread reports
+  each finished job in input order and frees it straight away -- so
+  output appears as the run progresses, and memory stays flat however
+  many files there are. }
+program pasmembersort;
+
+{$mode objfpc}{$H+}{$J-}
+
+uses
+  {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
+  Classes, SysUtils, uSortTypes, uFileWorker, uCommandLine;
+
+type
+  TPoolArray = array of TJobPoolThread;
+
+var
+  Options: TSortOptions;
+  InputFiles: TStringArray;
+  Jobs: TFileJobArray;
+  Pool: TPoolArray;
+  NextJob: LongInt = 0;
+  PoolSize: Integer = 0;
+  J: Integer;
+  TotalSorted: Integer = 0;
+  TotalSkipped: Integer = 0;
+  TotalFailed: Integer = 0;
+  TotalImplRuns: Integer = 0;
+  TotalWouldChange: Integer = 0;
+  TotalGathered: Integer = 0;
+  ActionWord: string = '';
+
+{ Prints one finished job's result line and log, and adds its counts to
+  the run totals. }
+procedure ReportJob(AJob: TFileJob);
+begin
+  if AJob.Success then
+  begin
+    if Options.DryRun or Options.ShowDiff then
+    begin
+      if AJob.WouldChange then
+        WriteLn(UTF8Encode(string(AJob.InputFile) + ': ' + ActionWord
+          + ' (' + IntToStr(AJob.TypeBlocksSorted) + ' type(s), '
+          + IntToStr(AJob.ImplRunsSorted) + ' implementation run(s), '
+          + IntToStr(AJob.ImplRoutinesGathered) + ' routine(s) gathered)'))
+      else
+        WriteLn(UTF8Encode(string(AJob.InputFile) + ': already sorted, no change'));
+      if Options.ShowDiff and AJob.WouldChange then
+        WriteLn(UTF8Encode(string(AJob.DiffText)));
+    end
+    else
+      WriteLn(UTF8Encode(string(AJob.InputFile) + ' -> ' + string(AJob.OutputFile)
+        + ' (' + IntToStr(AJob.TypeBlocksSorted) + ' type(s) sorted, '
+        + IntToStr(AJob.TypeBlocksSkipped) + ' left unchanged, '
+        + IntToStr(AJob.ImplRunsSorted) + ' implementation run(s) sorted, '
+        + IntToStr(AJob.ImplRoutinesGathered) + ' routine(s) gathered)'));
+    Inc(TotalSorted, AJob.TypeBlocksSorted);
+    Inc(TotalSkipped, AJob.TypeBlocksSkipped);
+    Inc(TotalImplRuns, AJob.ImplRunsSorted);
+    Inc(TotalGathered, AJob.ImplRoutinesGathered);
+    if AJob.WouldChange then
+      Inc(TotalWouldChange);
+  end
+  else
+  begin
+    WriteLn(UTF8Encode(string(AJob.InputFile) + ' -> FAILED'));
+    Inc(TotalFailed);
+  end;
+  PrintLog(AJob.InputFile, AJob.Log);
+end;
+
+{$R *.res}
+
+begin
+  Options := DefaultSortOptions;
+  InputFiles := Default(TStringArray);
+
+  { No arguments at all: the user is most likely asking what this tool
+    does, so show the help (a successful outcome, hence exit code 0). }
+  if ParamCount = 0 then
+  begin
+    PrintUsage;
+    Halt(0);
+  end;
+
+  { Every run opens by saying what ran, where and when -- the version
+    and build, the command line, the working directory, the time -- so
+    a saved log is self-describing. Not for a --help, --version or
+    --license request. The build stamp is taken here because the main
+    program is compiled on every build. }
+  if not IsInfoRequest then
+    PrintRunHeader({$I %DATE%} + ' ' + {$I %TIME%});
+
+  Options := ParseOptions(InputFiles);
+
+  { Arguments were given, but none of them named a file (only options,
+    or wildcard patterns that matched nothing). }
+  if Length(InputFiles) = 0 then
+  begin
+    WriteLn('No input files to sort -- run "pasmembersort --help" for usage.');
+    Halt(1);
+  end;
+
+  { --diff implies --dry-run behavior at the file-writing level (see
+    TFileJob.Run), but ActionWord below is purely cosmetic
+    -- it just picks which verb reads correctly in the per-file summary
+    line, since "-> outputfile" is misleading when no file was written. }
+  if Options.DryRun or Options.ShowDiff then
+    ActionWord := 'would sort'
+  else
+    ActionWord := '->';
+
+  Jobs := Default(TFileJobArray);
+  SetLength(Jobs, Length(InputFiles));
+  for J := 0 to High(InputFiles) do
+    Jobs[J] := TFileJob.Create(InputFiles[J], Options);
+
+  PoolSize := Options.MaxThreads;
+  if PoolSize > Length(Jobs) then
+    PoolSize := Length(Jobs);
+  Pool := Default(TPoolArray);
+  SetLength(Pool, PoolSize);
+  NextJob := 0;
+  for J := 0 to PoolSize - 1 do
+  begin
+    Pool[J] := TJobPoolThread.Create(Jobs, @NextJob);
+    Pool[J].Start;
+  end;
+
+  { Report in input order as jobs complete. A finished job is never
+    touched by a pool thread again, so it can be freed here at once.
+    A 1 ms sleep while waiting costs nothing measurable next to parsing
+    a file, and avoids TThread.WaitFor's 100 ms polling granularity. }
+  for J := 0 to High(Jobs) do
+  begin
+    while not Jobs[J].Done do
+      Sleep(1);
+    ReportJob(Jobs[J]);
+    FreeAndNil(Jobs[J]);
+  end;
+
+  for J := 0 to PoolSize - 1 do
+  begin
+    Pool[J].WaitFor;
+    Pool[J].Free;
+  end;
+
+  WriteLn('');
+  if Options.DryRun or Options.ShowDiff then
+    WriteLn(Format('Done: %d file(s), %d would change, %d type(s), '
+      + '%d implementation run(s), %d routine(s) gathered, %d failed.',
+      [Length(InputFiles), TotalWouldChange, TotalSorted, TotalImplRuns, TotalGathered, TotalFailed]))
+  else
+    WriteLn(Format('Done: %d file(s), %d type(s) sorted, %d left unchanged, '
+      + '%d implementation run(s) sorted, %d routine(s) gathered, %d failed.',
+      [Length(InputFiles), TotalSorted, TotalSkipped, TotalImplRuns, TotalGathered, TotalFailed]));
+  PrintRunFooter;
+
+  if TotalFailed > 0 then
+    Halt(1);
+end.
