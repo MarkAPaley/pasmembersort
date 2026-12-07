@@ -2999,14 +2999,12 @@ begin
       if ClassifyDirective(Name, Arg) <> dcHarmless then
         Break;
       { A documentation group reached across a blank line holds
-        comments only; a directive chained into it makes the group
-        something else -- take none of it. }
-      if InDocGroup and Chained then
-      begin
-        InDocGroup := False;
-        AttachStart := ACodeStart;
+        comments only: a directive above its comments ends the group
+        there, exactly as a state-changing directive does above --
+        the comments below it are still the routine's header, and the
+        directive (with anything above it) stays where it is. }
+      if InDocGroup then
         Break;
-      end;
     end;
     if Chained then
     begin

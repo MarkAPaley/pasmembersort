@@ -524,12 +524,13 @@ attached to a routine are never moved and never dropped.
 - A comment that shares its line with code before it
   (`Limit = 10; // note`) belongs to that code and never moves.
 - Informational directives (see the list under hard barriers below)
-  directly above a routine move with it, like comments. But a header
-  group one blank line up that has an informational directive in it
-  is not taken at all. A directive that changes compiler state is a
-  hard barrier instead: the walk upward stops there, so the comments
-  between it and the routine are still the routine's header and move
-  with it, and the directive itself stays put.
+  directly above a routine move with it, like comments. A header group
+  one blank line up holds comments only: a directive of any kind
+  above its comments ends the group there, so the comments between the
+  directive and the routine are still the routine's header and move
+  with it, while the directive (and anything above it) stays put. A
+  directive at the bottom of that group, right above the blank line,
+  means the group is not taken at all.
 - A moved routine keeps the indentation of its first line.
 - **A label stays a label after sorting.** A comment that stays put
   (because the routine below it has its own documentation, say) can end
