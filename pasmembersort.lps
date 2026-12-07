@@ -9,6 +9,7 @@
         <Filename Value="pasmembersort.lpr"/>
         <Loaded Value="True"/>
         <UsageCount Value="21"/>
+        <IsVisibleTab Value="True"/>
         <TopLine Value="5"/>
         <CursorPos Y="21"/>
       </Unit>
@@ -24,9 +25,8 @@
         <Filename Value="uFileEncoding.pas"/>
         <Loaded Value="True"/>
         <UsageCount Value="21"/>
-        <IsVisibleTab Value="True"/>
         <EditorIndex Value="5"/>
-        <TopLine Value="127"/>
+        <TopLine Value="128"/>
         <CursorPos X="15" Y="138"/>
       </Unit>
       <Unit>

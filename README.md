@@ -62,14 +62,31 @@ License, version 2 or (at your option) any later version -- see
 
 ## Downloads
 
-The current release, **1.0.0.5**, is in the [`releases/`](releases/)
+### Microsoft Store (Windows 10/11)
+
+<a href="https://apps.microsoft.com/detail/9nv5p3q43rdx">
+  <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get it from Microsoft" />
+</a>
+
+pasmembersort is available from the
+[Microsoft Store](https://apps.microsoft.com/detail/9nv5p3q43rdx). It is
+the same console program as the zip below, installed and kept up to date
+by the Store. After installing, run `pasmembersort` from any command
+prompt, PowerShell or Windows Terminal window: the package registers it
+as a command, so there is no `PATH` to set up. Requires Windows 10
+version 1809 or newer, x86-64.
+
+### Direct downloads
+
+The current release, **1.0.0.6**, is in the [`releases/`](releases/)
 folder:
 
-| File                                    | For                                |
-| --------------------------------------- | ---------------------------------- |
-| `pasmembersort-1.0.0.5-win64.zip`       | Windows x86-64                     |
-| `pasmembersort-1.0.0.5-x86_64.AppImage` | Linux x86-64                       |
-| `pasmembersort-1.0.0.5-SHA256SUMS.txt`  | SHA-256 checksums of the two above |
+| File                                          | For                                          |
+| --------------------------------------------- | -------------------------------------------- |
+| `pasmembersort-1.0.0.6-win64.zip`             | Windows x86-64                               |
+| `pasmembersort-1.0.0.6-x86_64.AppImage`       | Linux x86-64                                 |
+| `pasmembersort-1.0.0.6-x86_64.AppImage.zsync` | Update data for the AppImage (see below)     |
+| `pasmembersort-1.0.0.6-SHA256SUMS.txt`        | SHA-256 checksums of the zip and AppImage    |
 
 **Windows:** unzip `pasmembersort.exe` anywhere (ideally a folder on your
 `PATH`) and run it from a command prompt. It is a single self-contained
@@ -80,8 +97,8 @@ executable and, to run it as plain `pasmembersort`, put it on your
 `PATH` under that name:
 
 ```
-chmod +x pasmembersort-1.0.0.5-x86_64.AppImage
-mv pasmembersort-1.0.0.5-x86_64.AppImage ~/.local/bin/pasmembersort
+chmod +x pasmembersort-1.0.0.6-x86_64.AppImage
+mv pasmembersort-1.0.0.6-x86_64.AppImage ~/.local/bin/pasmembersort
 ```
 
 It has been run on Arch, Fedora, Manjaro, openSUSE Leap and Zorin OS
@@ -89,15 +106,21 @@ It has been run on Arch, Fedora, Manjaro, openSUSE Leap and Zorin OS
 Debian 12+, Fedora 35+, RHEL 9+); on older systems, build from source
 (see below) -- it takes a minute or two and needs only FPC.
 
+**Updating the AppImage:** the AppImage carries its own update
+information, so an AppImage updater (`appimageupdatetool`,
+AppImageLauncher, Gear Lever, ...) can bring it up to the latest
+release in place. Using the `.zsync` file, it downloads only the parts
+that changed. You never need to download the `.zsync` file yourself.
+
 **Checking a download:** the checksum file lets you confirm a file
 arrived intact and is the one released here. On Linux, in the folder
 holding the downloads:
 
 ```
-sha256sum -c pasmembersort-1.0.0.5-SHA256SUMS.txt --ignore-missing
+sha256sum -c pasmembersort-1.0.0.6-SHA256SUMS.txt --ignore-missing
 ```
 
-On Windows, `certutil -hashfile pasmembersort-1.0.0.5-win64.zip SHA256`
+On Windows, `certutil -hashfile pasmembersort-1.0.0.6-win64.zip SHA256`
 prints the checksum to compare with the one in the file.
 
 ## Building
@@ -188,7 +211,7 @@ Options:
 `--version` follows the usual GNU layout:
 
 ```
-pasmembersort 1.0.0.5
+pasmembersort 1.0.0.6
 Copyright (C) 2026 Mark A. Paley
 License GPLv2+: GNU GPL version 2 or later <https://www.gnu.org/licenses/old-licenses/gpl-2.0.html>.
 This is free software: you are free to change and redistribute it.
@@ -489,16 +512,24 @@ attached to a routine are never moved and never dropped.
 - Except when that group is a **divider or heading**, which labels a
   stretch of code rather than the routine below it, and stays put:
   - a Lazarus class-name divider, `{ TFoo }` (a single type name or
-    single word);
+    single word -- here even `{ TODO }` counts, unlike in the directly
+    attached chain above, where the divider must name a real type);
   - a pure separator line with no words (`//------`, `(*****)`);
   - a section heading: its first worded line is in capitals
     (`MANAGING THE FLOW OF CONTROL`) and it does not mention the
     routine. A capitalised doc line that names its routine
     (`ELSE[] : ELSE` above `Ins_ELSE`, also matching the part of the
-    name after its last underscore) is documentation.
+    name after its last underscore, when that part is at least two
+    characters long) is documentation.
 - A comment that shares its line with code before it
   (`Limit = 10; // note`) belongs to that code and never moves.
-- A header group that contains a compiler directive is not taken.
+- Informational directives (see the list under hard barriers below)
+  directly above a routine move with it, like comments. But a header
+  group one blank line up that has an informational directive in it
+  is not taken at all. A directive that changes compiler state is a
+  hard barrier instead: the walk upward stops there, so the comments
+  between it and the routine are still the routine's header and move
+  with it, and the directive itself stays put.
 - A moved routine keeps the indentation of its first line.
 - **A label stays a label after sorting.** A comment that stays put
   (because the routine below it has its own documentation, say) can end
@@ -520,8 +551,11 @@ Some items are **hard barriers** that nothing is ever moved across:
 - directives that change compiler state for the code after them
   (`{$R-}`, `{$Q+}`, `{$H-}`, `{$DEFINE}`, `{$MODESWITCH}`,
   `{$WARNINGS}`, `{$I file.inc}`, `{$PUSH}`/`{$POP}`, ...) -- purely
-  informational ones (`{$NOTE}`, `{$HINT}`, `{$R *.lfm}`) are not
-  barriers;
+  informational ones are not barriers: the message directives
+  (`{$NOTE}`, `{$HINT}`, `{$WARNING}`, `{$MESSAGE}`, `{$INFO}`,
+  `{$FATAL}`, `{$ERROR}`, `{$STOP}`), resource files (`{$R *.lfm}`,
+  but not `{$R+}`/`{$R-}`) and compile-time string includes
+  (`{$I %DATE%}`, but not `{$I file.inc}`);
 - a routine that itself contains such a directive (unless it is wrapped
   in a balanced `{$PUSH}`...`{$POP}` inside the routine);
 - any item that a conditional-compilation block starts or ends inside
