@@ -432,6 +432,7 @@ var
   RawN: Integer = 0;
   Recursive: Boolean = False;
   SuffixGiven: Boolean = False;
+  ImplClassOrderGiven: Boolean = False;
 begin
   Result := DefaultSortOptions;
   AInputFiles := Default(TStringArray);
@@ -470,9 +471,15 @@ begin
     else if Arg = '--sort-record-fields' then
       Result.SortRecordFields := True
     else if Arg = '--impl-class-order=interface' then
-      Result.ImplClassOrder := icoInterface
+    begin
+      Result.ImplClassOrder := icoInterface;
+      ImplClassOrderGiven := True;
+    end
     else if Arg = '--impl-class-order=appearance' then
-      Result.ImplClassOrder := icoAppearance
+    begin
+      Result.ImplClassOrder := icoAppearance;
+      ImplClassOrderGiven := True;
+    end
     else if Arg = '--in-place' then
       Result.InPlace := True
     else if Copy(Arg, 1, 9) = '--suffix=' then
@@ -511,6 +518,10 @@ begin
       + 'to the input file itself -- run "pasmembersort --help" for usage.');
     Halt(1);
   end;
+  { Class groups are only ordered when --sync-impl gathers them; on its
+    own the option changes nothing, so say so rather than ignore it. }
+  if ImplClassOrderGiven and not Result.SyncImpl then
+    WriteLn('Note: --impl-class-order has no effect without --sync-impl -- ignored.');
   { Wildcard expansion happens after every flag is parsed (so --suffix
     and --recursive apply regardless of where they appear on the line)
     and after all raw positional arguments are collected, so N below
