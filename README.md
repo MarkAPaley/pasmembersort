@@ -765,6 +765,7 @@ that type) and reported in the run summary:
 pasmembersort.lpi/.lpr   Lazarus project / program entry point
 pasmembersort.ico/.res   Program icon / compiled resource
 license.txt              Copyright and license notice
+Privacy_Policy.txt       Privacy policy (nothing is transmitted)
 uSortTypes.pas           Shared types
 uPasLexer.pas            Segment tokenizer (code/comment/string/directive)
 uPasMemberParser.pas     Finds type bodies and members; parses the
@@ -793,6 +794,14 @@ Please report bugs, and ask questions, on the project's
 Including the header that every run prints (version, build, command
 line) and the file that misbehaved, or a cut-down version of it, makes
 a problem much quicker to track down.
+
+## Privacy
+
+pasmembersort sends nothing anywhere: it makes no network connections
+and does not record your name. It reads only the files you name on the
+command line, writes only their sorted copies (or, with `--in-place`,
+the files themselves), and with `--dry-run` writes nothing at all. The
+full statement is in [`Privacy_Policy.txt`](Privacy_Policy.txt).
 
 ## License
 
