@@ -166,86 +166,137 @@ begin
     Result := Base + ASuffix + Ext;
 end;
 
+const
+  { Largest changed region --diff compares line by line, in cells
+    (changed old lines x changed new lines): one bit each, so 500M cells
+    -- about 22,000 x 22,000 lines -- is 62 MB and a few seconds. Beyond
+    it the diff would be both slow and far too long to read, so a
+    one-line summary is shown. }
+  MaxDiffCells = Int64(500000000);
+
 { Builds a minimal unified-style line diff between AOldLines and
-  ANewLines using the classic longest-common-subsequence table: LCS[I,
-  J] holds the LCS length of AOldLines[0..I-1] and ANewLines[0..J-1].
-  This is the standard textbook O(N*M) LCS diff. Output uses "+"/"-"
-  line prefixes and a leading "@@ file @@" header, deliberately simple
-  rather than full unified-diff hunk-header format, since this is
-  meant for a human skimming --diff output in a terminal, not for
-  feeding to `patch`. }
+  ANewLines. Output uses "+"/"-" line prefixes and a leading
+  "@@ file @@" header, deliberately simple rather than full unified-diff
+  hunk-header format, since this is meant for a human skimming --diff
+  output in a terminal, not for feeding to `patch`.
+
+  The lines both versions share at the start and at the end are skipped
+  first; the rest is compared with the classic longest-common-
+  subsequence (LCS) method. Only two rows of LCS lengths are kept, plus
+  one bit per cell recording which way the walk goes, so memory is
+  (changed old lines x changed new lines) / 8 bytes rather than four
+  bytes per cell -- the full table ran out of memory on units of a
+  hundred thousand lines and more. A changed region larger than
+  MaxDiffCells is summarized instead of diffed. }
 function BuildUnifiedDiff(const AFileLabel: UnicodeString;
   const AOldLines, ANewLines: TStringArray): UnicodeString;
-type
-  TLCSArray = array of array of Integer;
 var
-  N, M: Integer;
-  LCS: TLCSArray;
-  I, J: Integer;
+  N: Integer = 0;
+  M: Integer = 0;
+  Lo: Integer = 0;
+  OldHi: Integer = 0;
+  NewHi: Integer = 0;
+  RN: Integer = 0;
+  RM: Integer = 0;
+  I: Integer = 0;
+  J: Integer = 0;
+  Cell: Int64 = 0;
+  Cur: array of Integer;
+  Next: array of Integer;
+  Tmp: array of Integer;
+  { Bit (I * RM + J) set: at that cell, take the new line ("+") when
+    the two lines differ; clear: take the old line ("-"). }
+  TakeNew: array of Byte;
   SB: TUnicodeStringBuilder;
-  OutLines: TStringArray;
-  OutCount: Integer = 0;
-
-  procedure AddOut(const S: UnicodeString);
-  begin
-    SetLength(OutLines, OutCount + 1);
-    OutLines[OutCount] := S;
-    Inc(OutCount);
-  end;
-
 begin
   N := Length(AOldLines);
   M := Length(ANewLines);
-  LCS:= Default(TLCSArray);
-  SetLength(LCS, N + 1);
-  for I := 0 to N do
-    SetLength(LCS[I], M + 1);
-  for I := N - 1 downto 0 do
-    for J := M - 1 downto 0 do
-      if AOldLines[I] = ANewLines[J] then
-        LCS[I][J] := LCS[I + 1][J + 1] + 1
-      else if LCS[I + 1][J] >= LCS[I][J + 1] then
-        LCS[I][J] := LCS[I + 1][J]
-      else
-        LCS[I][J] := LCS[I][J + 1];
-  OutLines := Default(TStringArray);
-  I := 0;
-  J := 0;
-  while (I < N) and (J < M) do
+  { Common prefix and suffix: unchanged lines produce no output. }
+  Lo := 0;
+  while (Lo < N) and (Lo < M) and (AOldLines[Lo] = ANewLines[Lo]) do
+    Inc(Lo);
+  OldHi := N;
+  NewHi := M;
+  while (OldHi > Lo) and (NewHi > Lo) and (AOldLines[OldHi - 1] = ANewLines[NewHi - 1]) do
   begin
-    if AOldLines[I] = ANewLines[J] then
-    begin
-      Inc(I);
-      Inc(J);
-    end
-    else if LCS[I + 1][J] >= LCS[I][J + 1] then
-    begin
-      AddOut('-' + AOldLines[I]);
-      Inc(I);
-    end
-    else
-    begin
-      AddOut('+' + ANewLines[J]);
-      Inc(J);
-    end;
+    Dec(OldHi);
+    Dec(NewHi);
   end;
-  while I < N do
-  begin
-    AddOut('-' + AOldLines[I]);
-    Inc(I);
-  end;
-  while J < M do
-  begin
-    AddOut('+' + ANewLines[J]);
-    Inc(J);
-  end;
+  RN := OldHi - Lo;
+  RM := NewHi - Lo;
   SB := TUnicodeStringBuilder.Create;
   try
     SB.Append('@@ ' + AFileLabel + ' @@' + sLineBreak);
-    for I := 0 to OutCount - 1 do
+    if Int64(RN) * Int64(RM) > MaxDiffCells then
     begin
-      SB.Append(OutLines[I]);
-      SB.Append(sLineBreak);
+      SB.Append('(diff not shown: the changed part spans ' + UnicodeString(IntToStr(RN))
+        + ' original and ' + UnicodeString(IntToStr(RM)) + ' sorted lines, lines '
+        + UnicodeString(IntToStr(Lo + 1)) + '-' + UnicodeString(IntToStr(OldHi))
+        + ' of the original -- too large to compare line by line; write the sorted '
+        + 'file (without --dry-run/--diff) and compare it with a diff tool)' + sLineBreak);
+      Result := UnicodeString(SB.ToString);
+      Exit;
+    end;
+    TakeNew := nil;
+    Cur := nil;
+    Next := nil;
+    if (RN > 0) and (RM > 0) then
+    begin
+      SetLength(TakeNew, (Int64(RN) * RM + 7) div 8);
+      SetLength(Cur, RM + 1);
+      SetLength(Next, RM + 1);
+      { Next is row I + 1 of the LCS lengths (all zero below the last
+        row), Cur is row I; column RM is always zero. }
+      for I := RN - 1 downto 0 do
+      begin
+        Cur[RM] := 0;
+        for J := RM - 1 downto 0 do
+          if AOldLines[Lo + I] = ANewLines[Lo + J] then
+            Cur[J] := Next[J + 1] + 1
+          else if Next[J] >= Cur[J + 1] then
+            Cur[J] := Next[J]
+          else
+          begin
+            Cur[J] := Cur[J + 1];
+            Cell := Int64(I) * RM + J;
+            TakeNew[Cell shr 3] := TakeNew[Cell shr 3] or (1 shl (Cell and 7));
+          end;
+        Tmp := Next;
+        Next := Cur;
+        Cur := Tmp;
+      end;
+    end;
+    I := 0;
+    J := 0;
+    while (I < RN) and (J < RM) do
+    begin
+      if AOldLines[Lo + I] = ANewLines[Lo + J] then
+      begin
+        Inc(I);
+        Inc(J);
+        Continue;
+      end;
+      Cell := Int64(I) * RM + J;
+      if (TakeNew[Cell shr 3] and (1 shl (Cell and 7))) = 0 then
+      begin
+        SB.Append('-' + AOldLines[Lo + I] + sLineBreak);
+        Inc(I);
+      end
+      else
+      begin
+        SB.Append('+' + ANewLines[Lo + J] + sLineBreak);
+        Inc(J);
+      end;
+    end;
+    while I < RN do
+    begin
+      SB.Append('-' + AOldLines[Lo + I] + sLineBreak);
+      Inc(I);
+    end;
+    while J < RM do
+    begin
+      SB.Append('+' + ANewLines[Lo + J] + sLineBreak);
+      Inc(J);
     end;
     Result := UnicodeString(SB.ToString);
   finally

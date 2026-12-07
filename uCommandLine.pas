@@ -590,7 +590,8 @@ begin
   WriteLn('');
   WriteLn('Options:');
   WriteLn('  --dry-run             Report what would change; write nothing.');
-  WriteLn('  --diff                Like --dry-run, and also print a diff per file.');
+  WriteLn('  --diff                Like --dry-run, and also print a diff per file');
+  WriteLn('                        (a very large change is summarized instead).');
   WriteLn('  -r, --recursive       Match wildcard patterns in subdirectories too.');
   WriteLn('  --sync-impl           Also gather each class''s scattered method bodies');
   WriteLn('                        together in the implementation section (only where');

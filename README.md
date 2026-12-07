@@ -198,7 +198,8 @@ Options:
                          (only files that change). Not with --suffix.
   --threads=N            Max files sorted in parallel (default: 4).
   --dry-run              Report what would change; write nothing.
-  --diff                 Like --dry-run, and also print a diff per file.
+  --diff                 Like --dry-run, and also print a diff per file
+                         (a very large change is summarized instead).
   -r, --recursive        Match wildcard patterns in subdirectories too.
   --version              Print the version number and a short copyright
                          and license notice, and exit.
