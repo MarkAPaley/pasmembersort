@@ -78,15 +78,15 @@ version 1809 or newer, x86-64.
 
 ### Direct downloads
 
-The current release, **1.0.0.6**, is in the [`releases/`](releases/)
+The current release, **1.0.7.0**, is in the [`releases/`](releases/)
 folder:
 
 | File                                          | For                                          |
 | --------------------------------------------- | -------------------------------------------- |
-| `pasmembersort-1.0.0.6-win64.zip`             | Windows x86-64                               |
-| `pasmembersort-1.0.0.6-x86_64.AppImage`       | Linux x86-64                                 |
-| `pasmembersort-1.0.0.6-x86_64.AppImage.zsync` | Update data for the AppImage (see below)     |
-| `pasmembersort-1.0.0.6-SHA256SUMS.txt`        | SHA-256 checksums of the zip and AppImage    |
+| `pasmembersort-1.0.7.0-win64.zip`             | Windows x86-64                               |
+| `pasmembersort-1.0.7.0-x86_64.AppImage`       | Linux x86-64                                 |
+| `pasmembersort-1.0.7.0-x86_64.AppImage.zsync` | Update data for the AppImage (see below)     |
+| `pasmembersort-1.0.7.0-SHA256SUMS.txt`        | SHA-256 checksums of the zip and AppImage    |
 
 **Windows:** unzip `pasmembersort.exe` anywhere (ideally a folder on your
 `PATH`) and run it from a command prompt. It is a single self-contained
@@ -97,8 +97,8 @@ executable and, to run it as plain `pasmembersort`, put it on your
 `PATH` under that name:
 
 ```
-chmod +x pasmembersort-1.0.0.6-x86_64.AppImage
-mv pasmembersort-1.0.0.6-x86_64.AppImage ~/.local/bin/pasmembersort
+chmod +x pasmembersort-1.0.7.0-x86_64.AppImage
+mv pasmembersort-1.0.7.0-x86_64.AppImage ~/.local/bin/pasmembersort
 ```
 
 It has been run on Arch, Fedora, Manjaro, openSUSE Leap and Zorin OS
@@ -117,10 +117,10 @@ arrived intact and is the one released here. On Linux, in the folder
 holding the downloads:
 
 ```
-sha256sum -c pasmembersort-1.0.0.6-SHA256SUMS.txt --ignore-missing
+sha256sum -c pasmembersort-1.0.7.0-SHA256SUMS.txt --ignore-missing
 ```
 
-On Windows, `certutil -hashfile pasmembersort-1.0.0.6-win64.zip SHA256`
+On Windows, `certutil -hashfile pasmembersort-1.0.7.0-win64.zip SHA256`
 prints the checksum to compare with the one in the file.
 
 ## Building
@@ -168,11 +168,11 @@ copyright line) and read back at run time for `--version` and the
 (e.g. the plain `fpc` command above with no `.res` present) reports
 `unknown`.
 
-Lazarus can raise the build number automatically on every build, so
-building the Linux and Windows modes one after the other gives them
-different numbers. For a release, build both at once with **Run -> Build
-Many Modes**, which gives both the same number -- or untick
-**Automatically increment build number** and set the version yourself.
+Release numbers end in `.0` and raise the third part (1.0.7.0, 1.0.8.0,
+...): the Microsoft Store requires the fourth part to be 0 and each
+submission to be higher than the last. **Automatically increment build
+number** is therefore off, so the Linux and Windows modes always carry
+the same number; set it by hand before building a release.
 
 ## Usage
 
@@ -212,7 +212,7 @@ Options:
 `--version` follows the usual GNU layout:
 
 ```
-pasmembersort 1.0.0.6
+pasmembersort 1.0.7.0
 Copyright (C) 2026 Mark A. Paley
 License GPLv2+: GNU GPL version 2 or later <https://www.gnu.org/licenses/old-licenses/gpl-2.0.html>.
 This is free software: you are free to change and redistribute it.
