@@ -579,6 +579,11 @@ routines are sorted alphabetically too -- but a routine is never moved
 above another free routine of the run that it calls (and that
 originally came first), since that would no longer compile.
 
+Unlike the interface section, the implementation ignores visibility
+and `class` scope: class-level methods sort alphabetically among the
+instance methods, so a class's methods can appear in a different order
+in each section.
+
 ### `--sync-impl`: gather each class's methods together
 
 In addition to the above, each class's scattered method bodies are
