@@ -172,7 +172,49 @@ Release numbers end in `.0` and raise the third part (1.0.7.0, 1.0.8.0,
 ...): the Microsoft Store requires the fourth part to be 0 and each
 submission to be higher than the last. **Automatically increment build
 number** is therefore off, so the Linux and Windows modes always carry
-the same number; set it by hand before building a release.
+the same number; set it by hand before building a release, or let
+`bundleme.sh` set it (below).
+
+## Making a release
+
+`bundleme.sh` builds, packages and publishes a release. Run it from
+the folder that holds `src` (this repository) and `AppDir` (the
+AppImage's folder tree); it works there wherever it is started from.
+
+```
+bash src/bundleme.sh 1.0.8.0                    # build and package
+git -C src add -A releases pasmembersort.lpi pasmembersort.res README.md
+git -C src commit -m "Version 1.0.8.0"        # then push
+bash src/bundleme.sh --publish 1.0.8.0          # create the GitLab release
+```
+
+- **Build and package** (the default): writes the version into
+  `pasmembersort.lpi` (automatic build numbers off), builds the Linux
+  and Windows modes with `lazbuild`, and checks that both executables
+  report that version. It then makes the AppImage and its `.zsync`, the
+  Windows zip, the MSIX for the Microsoft Store and the checksum file,
+  and moves all but the MSIX into `releases/`, replacing the previous
+  version's files. The version must end in `.0` and be higher than the
+  last one sent to the Store. `--nobuild` packages what is already
+  built instead.
+- **Publish** (`--publish VERSION`, after the commit is pushed): tags
+  that commit, creates the GitLab release with its notes, and links the
+  files committed in `releases/` -- the AppImage and `.zsync` under the
+  version-free names the AppImage's update information points at. It
+  then downloads both through those links to check them. The notes come
+  from `release-notes-VERSION.md` next to the script if it exists, else
+  from the commit message. It needs a GitLab access token with the `api`
+  scope, in `GITLAB_TOKEN` or in `token.txt` next to the script (never in
+  the repository). The project must not be marked as a CI/CD Catalog
+  project, or GitLab refuses the release.
+- **`--dry-run`**, with any of the above, runs every check and shows
+  what would be done, changing nothing.
+
+It needs `lazbuild` with the Win64 cross-compiler (fpcupdeluxe's is
+found by itself; otherwise set `LAZBUILD`), `linuxdeploy` on the `PATH`,
+`python3` with Pillow, `zip`, and for `--publish` `curl` and `jq`.
+`bash src/bundleme.sh --help` lists the options; the comments at the top
+of the script give the details.
 
 ## Usage
 
@@ -785,6 +827,7 @@ uCommandLine.pas         Option parsing, wildcard expansion,
 uLicense.pas             Copyright, license and bug-report notices
                          (--license, --version, --help footer)
 releases/                Release downloads: Windows zip, Linux AppImage, checksums
+bundleme.sh              Builds, packages and publishes a release
 lib/                     Intermediate compiler output (not versioned)
 tests/                   Test units and a compile-before/after script
 ```
