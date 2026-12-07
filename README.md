@@ -86,7 +86,7 @@ folder:
 | `pasmembersort-1.0.7.0-win64.zip`             | Windows x86-64                               |
 | `pasmembersort-1.0.7.0-x86_64.AppImage`       | Linux x86-64                                 |
 | `pasmembersort-1.0.7.0-x86_64.AppImage.zsync` | Update data for the AppImage (see below)     |
-| `pasmembersort-1.0.7.0-SHA256SUMS.txt`        | SHA-256 checksums of the zip and AppImage    |
+| `pasmembersort-1.0.7.0-SHA256SUMS.txt`        | SHA-256 checksums of the downloads           |
 
 **Windows:** unzip `pasmembersort.exe` anywhere (ideally a folder on your
 `PATH`) and run it from a command prompt. It is a single self-contained
