@@ -1,0 +1,19 @@
+Privacy Policy
+
+pasmembersort (this “App”) does not transmit information to anyone.
+
+The app does not even print or store your name.
+
+The App reads FreePascal (FPC) and Lazarus *.pas, *.pp, and *.inc files, sorts the methods and fields, and then outputs sorted versions of those files, using filenames appended with --suffix (default "_sorted").
+
+The App does not make any changes to your original files, unless you include the --in-place switch.
+
+If you include the --dry-run switch, then zero files are changed or added.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
