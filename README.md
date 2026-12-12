@@ -183,12 +183,15 @@ AppImage's folder tree); it works there wherever it is started from.
 
 ```
 bash src/bundleme.sh 1.0.8.0                    # build and package
-git -C src add -A releases pasmembersort.lpi pasmembersort.res README.md
+git -C src add -A releases pasmembersort.lpi pasmembersort.res README.md '*.pas' '*.lpr'
 git -C src commit -m "Version 1.0.8.0"        # then push
 bash src/bundleme.sh --publish 1.0.8.0          # create the GitLab release
 ```
 
-- **Build and package** (the default): writes the version into
+- **Build and package** (the default): first sorts pasmembersort's own
+  sources in place with the installed `pasmembersort` (`PASMEMBERSORT`,
+  else the `PATH`, else `~/.local/bin`), so each release is built from
+  sorted code; `--nosort` skips that. Then it writes the version into
   `pasmembersort.lpi` (automatic build numbers off), builds the Linux
   and Windows modes with `lazbuild`, and checks that both executables
   report that version. It then makes the AppImage and its `.zsync`, the

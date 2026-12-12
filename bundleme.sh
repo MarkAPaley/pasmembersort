@@ -60,6 +60,12 @@
 # packaged, and --publish only reads from GitLab.
 # Building is the default, so the version stamped into both executables
 # is always the one asked for; the build stops if either reports another.
+# Before building, pasmembersort sorts its own sources (src/*.pas, *.pp,
+# *.lpr) in place, so each release is built from -- and committed as --
+# sorted code. The sorting is done by an installed pasmembersort ($PASMEMBERSORT,
+# else the PATH, else ~/.local/bin), not the one about to be built from
+# these sources. Add --nosort to skip it; if none is found, a warning
+# says so and the build goes on unsorted.
 #
 # --publish runs on its own, after the release files are committed to
 # src/releases and pushed. Through the GitLab API it tags the pushed
@@ -205,23 +211,26 @@ Usage (from the folder that holds src and AppDir):
                                   create GitLab release VERSION from the files
                                   committed and pushed in src/releases
   bash src/bundleme.sh --help     show this help
+Add --nosort to build without first sorting the sources with pasmembersort.
 Add --dry-run to check everything and show what would be done, changing
 nothing (with --publish it only reads from GitLab).
 
 VERSION must have four parts and end in .0 (a Microsoft Store rule), and
 must not be lower than the last MSIX version built.
 Environment: LAZBUILD (lazbuild to use), LAZARUS_PCP (its config folder),
-GITLAB_TOKEN or GITLAB_TOKEN_FILE (default token.txt) for --publish.
+PASMEMBERSORT (the pasmembersort that sorts the sources), GITLAB_TOKEN or GITLAB_TOKEN_FILE (default token.txt) for --publish.
 EOF
 }
 
 BUILD=1
+SORT=1
 PUBLISH=0
 DRY=0
 BUILD_VERSION=""
 while (( $# )); do
     case "$1" in
         --nobuild) BUILD=0 ;;
+        --nosort) SORT=0 ;;
         --publish) PUBLISH=1 ;;
         --dry-run) DRY=1 ;;
         -h|--help) usage; exit 0 ;;
@@ -806,8 +815,27 @@ if (( BUILD )); then
              "may write the old version back."
     fi
 
+    # The installed pasmembersort that sorts these sources before the build.
+    SORTER=""
+    if (( SORT )); then
+        SORTER="${PASMEMBERSORT:-$(command -v pasmembersort || true)}"
+        [[ -z "$SORTER" && -x "$HOME/.local/bin/pasmembersort" ]] && SORTER="$HOME/.local/bin/pasmembersort"
+        if [[ -z "$SORTER" || ! -x "$SORTER" ]]; then
+            warn "pasmembersort not found (set PASMEMBERSORT): building the sources unsorted."
+            SORTER=""
+        fi
+    fi
+    SORT_FILES=()
+    for F in src/*.pas src/*.pp src/*.lpr; do
+        [[ -f "$F" ]] && SORT_FILES+=("$F")
+    done
+
     if (( DRY )); then
         echo "Dry run -- nothing changed. Without --dry-run this would:"
+        if [[ -n "$SORTER" ]]; then
+            echo "  * sort the sources in place with $SORTER; it reports:"
+            "$SORTER" --dry-run "${SORT_FILES[@]}" 2>&1 | grep -E 'would sort|^Done' | sed 's/^/      /' || true
+        fi
         echo "  * set version $BUILD_VERSION in $PROJECT (automatic build numbers off)"
         echo "  * build the Linux and Windows modes with $LAZBUILD${LAZARUS_PCP:+ --pcp=$LAZARUS_PCP}"
         echo "  * copy src/releases/pasmembersort to AppDir/usr/bin"
@@ -816,6 +844,12 @@ if (( BUILD )); then
              "$APP_NAME-$BUILD_VERSION-SHA256SUMS.txt"
         echo "  * move all but the MSIX into src/releases, removing other versions' downloads there"
         exit 0
+    fi
+
+    if [[ -n "$SORTER" ]]; then
+        echo "===== Sorting the sources with $SORTER ====="
+        "$SORTER" --in-place "${SORT_FILES[@]}" || die "pasmembersort failed on the sources."
+        echo
     fi
 
     echo "===== Setting version $BUILD_VERSION in $PROJECT ====="

@@ -3421,6 +3421,53 @@ begin
   end;
 end;
 
+{ Why the conditional opened at ADirs[AOpenIdx] has no $ENDIF before
+  ASecEnd, the end of the implementation section. Usually it has one
+  further on: an initialization or finalization part (or the unit's final
+  "end.") starts inside one branch, as in
+    $IFDEF GTK2 ... finalization ... $ELSE ... $ENDIF
+  so the section ends inside the block. Only if no $ENDIF follows anywhere
+  is it really missing. }
+function OpenConditionalReason(const Ctx: TImplContext; const ADirs: TBoundaryArray;
+  AOpenIdx, ASecEnd: Integer): UnicodeString;
+var
+  AllB: TBoundaryArray;
+  K: Integer = 0;
+  OpenIdx: Integer = -1;
+  ElseIdx: Integer = 0;
+  CloseIdx: Integer = 0;
+  P: Integer = 0;
+  EndWord: UnicodeString = '';
+  OpenLine: UnicodeString = '';
+begin
+  OpenLine := UnicodeString(IntToStr(LineOfPosIndexed(Ctx, ADirs[AOpenIdx].StartPos)));
+  AllB := Default(TBoundaryArray);
+  CollectDirectiveBoundaries(Ctx.Source, Ctx.Segments, ADirs[AOpenIdx].StartPos,
+    Length(Ctx.Source), AllB);
+  for K := 0 to High(AllB) do
+    if AllB[K].StartPos = ADirs[AOpenIdx].StartPos then
+    begin
+      OpenIdx := K;
+      Break;
+    end;
+  if (OpenIdx < 0) or not FindMatchingIfdefNested(AllB, OpenIdx, ElseIdx, CloseIdx) then
+  begin
+    Result := 'an {$IF...} directive near line ' + OpenLine + ' has no matching {$ENDIF}';
+    Exit;
+  end;
+  { The word the section ends at: initialization, finalization or end. }
+  P := SkipSpaces(Ctx.Mask, ASecEnd + 1);
+  if (P <= Length(Ctx.Mask)) and IsIdentStartCharPublic(Ctx.Mask[P]) then
+    EndWord := LowerCase(ReadIdent(Ctx.Mask, P));
+  if (EndWord = 'initialization') or (EndWord = 'finalization') then
+    EndWord := 'its "' + EndWord + '" part starts'
+  else
+    EndWord := 'the unit ends';
+  Result := 'the conditional block from line ' + OpenLine + ' to line '
+    + UnicodeString(IntToStr(LineOfPosIndexed(Ctx, AllB[CloseIdx].StartPos)))
+    + ' runs past the end of the implementation section (' + EndWord + ' inside it)';
+end;
+
 function ParseImplementationSection(const Source: UnicodeString;
   const Blocks: TTypeBlockArray; APlan: TImplPlan; out ABailoutReason: UnicodeString): Boolean;
 var
@@ -3690,8 +3737,7 @@ begin
     begin
       if not FindMatchingIfdefNested(DirB, IfdefIdx, ElseDirIdx, CloseDirIdx) then
       begin
-        Fail('an {$IF...} directive near line ' + UnicodeString(IntToStr(LineOfPosIndexed(Ctx,
-          DirB[IfdefIdx].StartPos))) + ' has no matching {$ENDIF}');
+        Fail(OpenConditionalReason(Ctx, DirB, IfdefIdx, SecEnd));
         Break;
       end;
       if ElseDirIdx >= 0 then
