@@ -432,25 +432,6 @@ begin
   end;
 end;
 
-function TNameIndex.LowerBound(const AKey: UnicodeString): Integer;
-var
-  Lo: Integer = 0;
-  Hi: Integer = 0;
-  Mid: Integer = 0;
-begin
-  Lo := 0;
-  Hi := FCount;
-  while Lo < Hi do
-  begin
-    Mid := (Lo + Hi) div 2;
-    if FKeys[Mid] < AKey then
-      Lo := Mid + 1
-    else
-      Hi := Mid;
-  end;
-  Result := Lo;
-end;
-
 function TNameIndex.FindFirst(const AKey: UnicodeString): Integer;
 begin
   Result := LowerBound(AKey);
@@ -472,6 +453,25 @@ end;
 function TNameIndex.KeyAt(AIndex: Integer): UnicodeString;
 begin
   Result := FKeys[AIndex];
+end;
+
+function TNameIndex.LowerBound(const AKey: UnicodeString): Integer;
+var
+  Lo: Integer = 0;
+  Hi: Integer = 0;
+  Mid: Integer = 0;
+begin
+  Lo := 0;
+  Hi := FCount;
+  while Lo < Hi do
+  begin
+    Mid := (Lo + Hi) div 2;
+    if FKeys[Mid] < AKey then
+      Lo := Mid + 1
+    else
+      Hi := Mid;
+  end;
+  Result := Lo;
 end;
 
 function TNameIndex.ValueAt(AIndex: Integer): Integer;

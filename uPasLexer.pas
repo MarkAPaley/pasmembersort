@@ -121,159 +121,6 @@ function SegmentStartingAt(const Segments: TSourceSegmentArray; APos: Integer): 
 
 implementation
 
-function FirstSegmentAtOrAfter(const Segments: TSourceSegmentArray; APos: Integer): Integer;
-var
-  Lo: Integer = 0;
-  Hi: Integer = 0;
-  Mid: Integer = 0;
-begin
-  Lo := 0;
-  Hi := Length(Segments);
-  while Lo < Hi do
-  begin
-    Mid := (Lo + Hi) div 2;
-    if Segments[Mid].StartPos < APos then
-      Lo := Mid + 1
-    else
-      Hi := Mid;
-  end;
-  Result := Lo;
-end;
-
-function LastSegmentBefore(const Segments: TSourceSegmentArray; APos: Integer): Integer;
-begin
-  Result := FirstSegmentAtOrAfter(Segments, APos) - 1;
-end;
-
-function SegmentStartingAt(const Segments: TSourceSegmentArray; APos: Integer): Integer;
-begin
-  Result := FirstSegmentAtOrAfter(Segments, APos);
-  if (Result >= Length(Segments)) or (Segments[Result].StartPos <> APos) then
-    Result := -1;
-end;
-
-function BuildCodeMask(const Source: UnicodeString;
-  const Segments: TSourceSegmentArray): UnicodeString;
-var
-  I: Integer = 0;
-  J: Integer = 0;
-  Seg: TSourceSegment;
-begin
-  Result := Source;
-  for I := 0 to High(Segments) do
-  begin
-    Seg := Segments[I];
-    if Seg.Kind <> skCode then
-      for J := Seg.StartPos to Seg.EndPos do
-        if (Result[J] <> #10) and (Result[J] <> #13) then
-          Result[J] := ' ';
-  end;
-end;
-
-function CountLineBreaksBetween(const Source: UnicodeString; StartPos, EndPos: Integer): Integer;
-var
-  Pos: Integer = 0;
-  Count: Integer = 0;
-begin
-  Pos := StartPos;
-  Count := 0;
-  while Pos < EndPos do
-  begin
-    if Source[Pos] = #10 then
-      Inc(Count)
-    else if (Source[Pos] = #13) and ((Pos + 1 >= EndPos) or (Source[Pos + 1] <> #10)) then
-      Inc(Count);
-    Inc(Pos);
-  end;
-  Result := Count;
-end;
-
-function FindWordPos(const MaskedSource, AWord: UnicodeString; FromPos: Integer): Integer;
-var
-  Len: Integer = 0;
-  WLen: Integer = 0;
-  Pos: Integer = 0;
-  K: Integer = 0;
-  Matches: Boolean = False;
-  OkBefore: Boolean = False;
-  OkAfter: Boolean = False;
-
-  function LowerAscii(C: WideChar): WideChar;
-  begin
-    if (C >= 'A') and (C <= 'Z') then
-      Result := WideChar(Ord(C) + 32)
-    else
-      Result := C;
-  end;
-
-begin
-  Result := 0;
-  Len := Length(MaskedSource);
-  WLen := Length(AWord);
-  if WLen = 0 then
-    Exit;
-  Pos := FromPos;
-  if Pos < 1 then
-    Pos := 1;
-  while Pos <= Len - WLen + 1 do
-  begin
-    { Compare in place (ASCII case-insensitively -- Pascal keywords and
-      identifiers are ASCII) rather than slicing a candidate string at
-      every position, which made this linear scan allocation-bound. }
-    Matches := True;
-    for K := 1 to WLen do
-      if LowerAscii(MaskedSource[Pos + K - 1]) <> LowerAscii(AWord[K]) then
-      begin
-        Matches := False;
-        Break;
-      end;
-    if Matches then
-    begin
-      OkBefore := (Pos = 1) or (not IsIdentChar(MaskedSource[Pos - 1]));
-      OkAfter := (Pos + WLen > Len) or (not IsIdentChar(MaskedSource[Pos + WLen]));
-      if OkBefore and OkAfter then
-      begin
-        Result := Pos;
-        Exit;
-      end;
-    end;
-    Inc(Pos);
-  end;
-end;
-
-function IsIdentChar(C: WideChar): Boolean;
-begin
-  Result := ((C >= 'A') and (C <= 'Z')) or ((C >= 'a') and (C <= 'z'))
-    or ((C >= '0') and (C <= '9')) or (C = '_');
-end;
-
-function IsIdentStartChar(C: WideChar): Boolean;
-begin
-  Result := ((C >= 'A') and (C <= 'Z')) or ((C >= 'a') and (C <= 'z')) or (C = '_');
-end;
-
-function ReadIdent(const Source: UnicodeString; var Pos: Integer): UnicodeString;
-var
-  Start: Integer = 0;
-  Len: Integer = 0;
-begin
-  Len := Length(Source);
-  Start := Pos;
-  while (Pos <= Len) and IsIdentChar(Source[Pos]) do
-    Inc(Pos);
-  Result := Copy(Source, Start, Pos - Start);
-end;
-
-function SkipSpaces(const MaskedSource: UnicodeString; Pos: Integer): Integer;
-var
-  Len: Integer = 0;
-begin
-  Len := Length(MaskedSource);
-  Result := Pos;
-  while (Result <= Len) and (MaskedSource[Result] <= ' ') do
-    Inc(Result);
-end;
-
 function ApplyNestingDirective(const ADirective: UnicodeString; var ANested: Boolean): Boolean;
 
   function UpperAscii(const S: UnicodeString): UnicodeString;
@@ -334,6 +181,42 @@ begin
   else
     ANested := True;
   Result := True;
+end;
+
+function BuildCodeMask(const Source: UnicodeString;
+  const Segments: TSourceSegmentArray): UnicodeString;
+var
+  I: Integer = 0;
+  J: Integer = 0;
+  Seg: TSourceSegment;
+begin
+  Result := Source;
+  for I := 0 to High(Segments) do
+  begin
+    Seg := Segments[I];
+    if Seg.Kind <> skCode then
+      for J := Seg.StartPos to Seg.EndPos do
+        if (Result[J] <> #10) and (Result[J] <> #13) then
+          Result[J] := ' ';
+  end;
+end;
+
+function CountLineBreaksBetween(const Source: UnicodeString; StartPos, EndPos: Integer): Integer;
+var
+  Pos: Integer = 0;
+  Count: Integer = 0;
+begin
+  Pos := StartPos;
+  Count := 0;
+  while Pos < EndPos do
+  begin
+    if Source[Pos] = #10 then
+      Inc(Count)
+    else if (Source[Pos] = #13) and ((Pos + 1 >= EndPos) or (Source[Pos + 1] <> #10)) then
+      Inc(Count);
+    Inc(Pos);
+  end;
+  Result := Count;
 end;
 
 { The tokenizer proper. ANested is the comment nesting in force at the
@@ -506,6 +389,128 @@ begin
   SetLength(Result, SegCount);
 end;
 
+function FindWordPos(const MaskedSource, AWord: UnicodeString; FromPos: Integer): Integer;
+var
+  Len: Integer = 0;
+  WLen: Integer = 0;
+  Pos: Integer = 0;
+  K: Integer = 0;
+  Matches: Boolean = False;
+  OkBefore: Boolean = False;
+  OkAfter: Boolean = False;
+
+  function LowerAscii(C: WideChar): WideChar;
+  begin
+    if (C >= 'A') and (C <= 'Z') then
+      Result := WideChar(Ord(C) + 32)
+    else
+      Result := C;
+  end;
+
+begin
+  Result := 0;
+  Len := Length(MaskedSource);
+  WLen := Length(AWord);
+  if WLen = 0 then
+    Exit;
+  Pos := FromPos;
+  if Pos < 1 then
+    Pos := 1;
+  while Pos <= Len - WLen + 1 do
+  begin
+    { Compare in place (ASCII case-insensitively -- Pascal keywords and
+      identifiers are ASCII) rather than slicing a candidate string at
+      every position, which made this linear scan allocation-bound. }
+    Matches := True;
+    for K := 1 to WLen do
+      if LowerAscii(MaskedSource[Pos + K - 1]) <> LowerAscii(AWord[K]) then
+      begin
+        Matches := False;
+        Break;
+      end;
+    if Matches then
+    begin
+      OkBefore := (Pos = 1) or (not IsIdentChar(MaskedSource[Pos - 1]));
+      OkAfter := (Pos + WLen > Len) or (not IsIdentChar(MaskedSource[Pos + WLen]));
+      if OkBefore and OkAfter then
+      begin
+        Result := Pos;
+        Exit;
+      end;
+    end;
+    Inc(Pos);
+  end;
+end;
+
+function FirstSegmentAtOrAfter(const Segments: TSourceSegmentArray; APos: Integer): Integer;
+var
+  Lo: Integer = 0;
+  Hi: Integer = 0;
+  Mid: Integer = 0;
+begin
+  Lo := 0;
+  Hi := Length(Segments);
+  while Lo < Hi do
+  begin
+    Mid := (Lo + Hi) div 2;
+    if Segments[Mid].StartPos < APos then
+      Lo := Mid + 1
+    else
+      Hi := Mid;
+  end;
+  Result := Lo;
+end;
+
+function HasImplicitNestedComment(const Source: UnicodeString): Boolean;
+begin
+  DoTokenize(Source, True, False, Result);
+end;
+
+function IsIdentChar(C: WideChar): Boolean;
+begin
+  Result := ((C >= 'A') and (C <= 'Z')) or ((C >= 'a') and (C <= 'z'))
+    or ((C >= '0') and (C <= '9')) or (C = '_');
+end;
+
+function IsIdentStartChar(C: WideChar): Boolean;
+begin
+  Result := ((C >= 'A') and (C <= 'Z')) or ((C >= 'a') and (C <= 'z')) or (C = '_');
+end;
+
+function LastSegmentBefore(const Segments: TSourceSegmentArray; APos: Integer): Integer;
+begin
+  Result := FirstSegmentAtOrAfter(Segments, APos) - 1;
+end;
+
+function ReadIdent(const Source: UnicodeString; var Pos: Integer): UnicodeString;
+var
+  Start: Integer = 0;
+  Len: Integer = 0;
+begin
+  Len := Length(Source);
+  Start := Pos;
+  while (Pos <= Len) and IsIdentChar(Source[Pos]) do
+    Inc(Pos);
+  Result := Copy(Source, Start, Pos - Start);
+end;
+
+function SegmentStartingAt(const Segments: TSourceSegmentArray; APos: Integer): Integer;
+begin
+  Result := FirstSegmentAtOrAfter(Segments, APos);
+  if (Result >= Length(Segments)) or (Segments[Result].StartPos <> APos) then
+    Result := -1;
+end;
+
+function SkipSpaces(const MaskedSource: UnicodeString; Pos: Integer): Integer;
+var
+  Len: Integer = 0;
+begin
+  Len := Length(MaskedSource);
+  Result := Pos;
+  while (Result <= Len) and (MaskedSource[Result] <= ' ') do
+    Inc(Result);
+end;
+
 function TokenizeSegments(const Source: UnicodeString): TSourceSegmentArray;
 var
   Implicit: Boolean = False;
@@ -520,11 +525,6 @@ var
 begin
   { A piece's starting state was decided by the unit it came from. }
   Result := DoTokenize(Source, ANestedAtStart, True, Implicit);
-end;
-
-function HasImplicitNestedComment(const Source: UnicodeString): Boolean;
-begin
-  DoTokenize(Source, True, False, Result);
 end;
 
 end.

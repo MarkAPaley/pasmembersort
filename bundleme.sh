@@ -1295,7 +1295,7 @@ done
 echo
 echo "Next:"
 echo "  1. Update the version in src/README.md, then commit src/releases and push:"
-echo "       git -C src add -A releases pasmembersort.lpi pasmembersort.res README.md"
+echo "       git -C src add -A releases pasmembersort.lpi pasmembersort.res README.md '*.pas' '*.lpr'"
 echo "  2. bash src/bundleme.sh --publish $VERSION   (try --dry-run first)"
 [[ -z "${MSIX:-}" || ! -f "${MSIX:-}" ]] || \
 echo "  3. Microsoft Store: submit $MSIX in Partner Center."

@@ -199,13 +199,6 @@ begin
   end;
 end;
 
-function ShortToken(const AToken: UnicodeString): UnicodeString;
-begin
-  Result := UnicodeStringReplace(AToken, #10, ' ', [rfReplaceAll]);
-  if Length(Result) > 60 then
-    Result := Copy(Result, 1, 57) + '...';
-end;
-
 { True if AOld and ANew hold the same multiset of tokens. The tokens are
   split by their own value -- one character long or longer -- so the
   multisets are equal exactly when both parts are equal: the one-
@@ -239,6 +232,13 @@ begin
     if OldT[I] <> NewT[I] then
       Exit;
   Result := True;
+end;
+
+function ShortToken(const AToken: UnicodeString): UnicodeString;
+begin
+  Result := UnicodeStringReplace(AToken, #10, ' ', [rfReplaceAll]);
+  if Length(Result) > 60 then
+    Result := Copy(Result, 1, 57) + '...';
 end;
 
 function VerifySameTokens(const AOld, ANew: UnicodeString; out AProblem: UnicodeString): Boolean;

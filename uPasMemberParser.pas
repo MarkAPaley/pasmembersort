@@ -964,6 +964,38 @@ begin
     Result := P;
 end;
 
+{ True for the reserved words that can never begin a member declaration
+  (the ones that can -- "class", "procedure", "function",
+  "constructor", "destructor", "operator", "property" -- are handled by
+  ClassifyDeclaration before this is consulted). A "field" whose name
+  is one of these means the declaration boundaries were misread, e.g.
+  the "end" of an inline record type showing up as a member of its
+  own. Escaped identifiers ("&End") are legal names and are never
+  passed here. }
+function IsReservedWord(const AWord: UnicodeString): Boolean;
+const
+  Words: array[0..57] of UnicodeString = (
+    'and', 'array', 'as', 'asm', 'begin', 'bitpacked', 'case', 'const',
+    'dispinterface', 'div', 'do', 'downto', 'else', 'end', 'except', 'exports',
+    'file', 'finalization', 'finally', 'for', 'goto', 'if', 'implementation',
+    'in', 'inherited', 'initialization', 'interface', 'is', 'label', 'library',
+    'mod', 'nil', 'not', 'object', 'of', 'or', 'packed', 'program', 'raise',
+    'record', 'repeat', 'resourcestring', 'set', 'shl', 'shr', 'string',
+    'then', 'threadvar', 'to', 'try', 'type', 'unit', 'until', 'uses', 'var',
+    'while', 'with', 'xor'
+  );
+var
+  I: Integer = 0;
+begin
+  Result := False;
+  for I := 0 to High(Words) do
+    if SameIdent(AWord, Words[I]) then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
 procedure MergeBoundariesByPos(var A: TBoundaryArray; const B: TBoundaryArray);
 var
   Merged: TBoundaryArray;
@@ -1076,6 +1108,24 @@ begin
   end;
 end;
 
+{ Reads a member name at P, which may be written as an escaped
+  identifier ("&Type", "&End" -- a reserved word used as a name). P is
+  left just after the name. AEscaped reports whether the "&" was
+  there. Returns '' if no identifier starts at P. }
+function ReadMemberName(const Mask: UnicodeString; var P: Integer;
+  out AEscaped: Boolean): UnicodeString;
+begin
+  AEscaped := False;
+  Result := '';
+  if (P < Length(Mask)) and (Mask[P] = '&') and IsIdentStartCharPublic(Mask[P + 1]) then
+  begin
+    AEscaped := True;
+    Inc(P);
+  end;
+  if (P <= Length(Mask)) and IsIdentStartCharPublic(Mask[P]) then
+    Result := ReadIdent(Mask, P);
+end;
+
 { Reads the "name" of an operator declaration starting at Pos (which
   must already be past "operator" and any separating whitespace).
   Some operators are spelled with an identifier ("Explicit", "Implicit",
@@ -1100,56 +1150,6 @@ begin
   while (Pos <= Len) and (Mask[Pos] > ' ') and (Mask[Pos] <> '(') do
     Inc(Pos);
   Result := Copy(Mask, Start, Pos - Start);
-end;
-
-{ True for the reserved words that can never begin a member declaration
-  (the ones that can -- "class", "procedure", "function",
-  "constructor", "destructor", "operator", "property" -- are handled by
-  ClassifyDeclaration before this is consulted). A "field" whose name
-  is one of these means the declaration boundaries were misread, e.g.
-  the "end" of an inline record type showing up as a member of its
-  own. Escaped identifiers ("&End") are legal names and are never
-  passed here. }
-function IsReservedWord(const AWord: UnicodeString): Boolean;
-const
-  Words: array[0..57] of UnicodeString = (
-    'and', 'array', 'as', 'asm', 'begin', 'bitpacked', 'case', 'const',
-    'dispinterface', 'div', 'do', 'downto', 'else', 'end', 'except', 'exports',
-    'file', 'finalization', 'finally', 'for', 'goto', 'if', 'implementation',
-    'in', 'inherited', 'initialization', 'interface', 'is', 'label', 'library',
-    'mod', 'nil', 'not', 'object', 'of', 'or', 'packed', 'program', 'raise',
-    'record', 'repeat', 'resourcestring', 'set', 'shl', 'shr', 'string',
-    'then', 'threadvar', 'to', 'try', 'type', 'unit', 'until', 'uses', 'var',
-    'while', 'with', 'xor'
-  );
-var
-  I: Integer = 0;
-begin
-  Result := False;
-  for I := 0 to High(Words) do
-    if SameIdent(AWord, Words[I]) then
-    begin
-      Result := True;
-      Exit;
-    end;
-end;
-
-{ Reads a member name at P, which may be written as an escaped
-  identifier ("&Type", "&End" -- a reserved word used as a name). P is
-  left just after the name. AEscaped reports whether the "&" was
-  there. Returns '' if no identifier starts at P. }
-function ReadMemberName(const Mask: UnicodeString; var P: Integer;
-  out AEscaped: Boolean): UnicodeString;
-begin
-  AEscaped := False;
-  Result := '';
-  if (P < Length(Mask)) and (Mask[P] = '&') and IsIdentStartCharPublic(Mask[P + 1]) then
-  begin
-    AEscaped := True;
-    Inc(P);
-  end;
-  if (P <= Length(Mask)) and IsIdentStartCharPublic(Mask[P]) then
-    Result := ReadIdent(Mask, P);
 end;
 
 { Classifies one declaration's text (Name, Kind, Scope, ctor/dtor).
@@ -1335,30 +1335,6 @@ type
     mdcFail         { anything else }
   );
 
-{ True if the identifier ending just before APos (spaces, and comments
-  -- blanked in Mask -- skipped) is a routine-heading keyword, i.e.
-  "TFoo.Bar" at APos is the name in a routine heading rather than, say,
-  a constructor call "TFoo.Create" in some routine's body. }
-function PrecededByRoutineKeyword(const Mask: UnicodeString; APos: Integer): Boolean;
-var
-  P: Integer = 0;
-  E: Integer = 0;
-  W: UnicodeString = '';
-begin
-  Result := False;
-  P := APos - 1;
-  while (P >= 1) and (Mask[P] <= ' ') do
-    Dec(P);
-  E := P;
-  while (P >= 1) and IsIdentChar(Mask[P]) do
-    Dec(P);
-  if E <= P then
-    Exit;
-  W := AsciiUpper(Copy(Mask, P + 1, E - P));
-  Result := (W = 'PROCEDURE') or (W = 'FUNCTION') or (W = 'CONSTRUCTOR')
-    or (W = 'DESTRUCTOR') or (W = 'OPERATOR');
-end;
-
 { True if ANote already appears in the block -- in a member's own text
   or in a free-standing comment -- e.g. because the input is itself the
   output of an earlier run. }
@@ -1374,105 +1350,6 @@ begin
     if System.Pos(ANote, Block.FloatingComments[K].RawText) > 0 then
       Exit;
   Result := False;
-end;
-
-procedure DetectImplementationCaseMismatches(const Source: UnicodeString; var Blocks: TTypeBlockArray);
-var
-  Segments: TSourceSegmentArray;
-  Mask: UnicodeString = '';
-  Pos: Integer = 0;
-  WordStart: Integer = 0;
-  Len: Integer = 0;
-  Word1: UnicodeString = '';
-  Word2: UnicodeString = '';
-  P2: Integer = 0;
-  BI: Integer = 0;
-  MI: Integer = 0;
-  Note: UnicodeString = '';
-  Matched: Boolean = False;
-  NameIdx: TNameIndex;
-  NI: Integer = 0;
-  Key: UnicodeString = '';
-begin
-  Segments := TokenizeSegments(Source);
-  Mask := BuildCodeMask(Source, Segments);
-  Len := Length(Mask);
-  Pos := 1;
-  { Type names are identifiers (ASCII), so an upper-cased key finds
-    exactly the blocks SameIdent would; equal names are visited in
-    block order, as the original linear search did. }
-  NameIdx := TNameIndex.Create;
-  try
-    for BI := 0 to High(Blocks) do
-      NameIdx.Add(AsciiUpper(Blocks[BI].TypeName), BI);
-    NameIdx.Build;
-    while Pos <= Len do
-    begin
-      if IsIdentStartCharPublic(Mask[Pos]) then
-      begin
-        WordStart := Pos;
-        Word1 := ReadIdent(Mask, Pos);
-        if (Pos <= Len) and (Mask[Pos] = '.') and PrecededByRoutineKeyword(Mask, WordStart) then
-        begin
-          P2 := Pos + 1;
-          if (P2 <= Len) and IsIdentStartCharPublic(Mask[P2]) then
-          begin
-            Word2 := ReadIdent(Mask, P2);
-            Matched := False;
-            Key := AsciiUpper(Word1);
-            NI := NameIdx.FindFirst(Key);
-            while (NI >= 0) and (NI < NameIdx.Count) and (NameIdx.KeyAt(NI) = Key) do
-            begin
-              BI := NameIdx.ValueAt(NI);
-              Inc(NI);
-              for MI := 0 to High(Blocks[BI].Members) do
-              begin
-                if Blocks[BI].Members[MI].IsFloatingComment then
-                  Continue;
-                if not SameIdent(Blocks[BI].Members[MI].SortName, Word2) then
-                  Continue;
-                if (Blocks[BI].Members[MI].SortName <> Word2)
-                  and (Copy(Trim(Blocks[BI].Members[MI].RawText), 1, Length('// [PasMemberSort]'))
-                    <> '// [PasMemberSort]') then
-                begin
-                  Note := '// [PasMemberSort] Note: the implementation spells this '''
-                    + Word2 + ''' -- declared here as ''' + Blocks[BI].Members[MI].SortName + '''.';
-                  if BlockAlreadyHasNote(Blocks[BI], Note) then
-                    { already there from an earlier run }
-                  else if Blocks[BI].Members[MI].HasCaseMismatch then
-                  begin
-                    if System.Pos(Note, Blocks[BI].Members[MI].CaseMismatchNote) = 0 then
-                      Blocks[BI].Members[MI].CaseMismatchNote :=
-                        Blocks[BI].Members[MI].CaseMismatchNote + ' ' + Note;
-                  end
-                  else
-                  begin
-                    Blocks[BI].Members[MI].HasCaseMismatch := True;
-                    Blocks[BI].Members[MI].CaseMismatchNote := Note;
-                  end;
-                end;
-                Matched := True;
-                Break;
-              end;
-              if Matched then
-                Break;
-            end;
-            Pos := P2;
-            Continue;
-          end;
-        end;
-      end
-      else if IsIdentChar(Mask[Pos]) then
-      begin
-        while (Pos <= Len) and IsIdentChar(Mask[Pos]) do
-          Inc(Pos);
-      end
-      else
-        Inc(Pos);
-    end;
-  finally
-    NameIdx.Free;
-  end;
 end;
 
 procedure ParseMembers(const Source: UnicodeString; const Segments: TSourceSegmentArray;
@@ -1924,6 +1801,129 @@ begin
   end;
 end;
 
+{ True if the identifier ending just before APos (spaces, and comments
+  -- blanked in Mask -- skipped) is a routine-heading keyword, i.e.
+  "TFoo.Bar" at APos is the name in a routine heading rather than, say,
+  a constructor call "TFoo.Create" in some routine's body. }
+function PrecededByRoutineKeyword(const Mask: UnicodeString; APos: Integer): Boolean;
+var
+  P: Integer = 0;
+  E: Integer = 0;
+  W: UnicodeString = '';
+begin
+  Result := False;
+  P := APos - 1;
+  while (P >= 1) and (Mask[P] <= ' ') do
+    Dec(P);
+  E := P;
+  while (P >= 1) and IsIdentChar(Mask[P]) do
+    Dec(P);
+  if E <= P then
+    Exit;
+  W := AsciiUpper(Copy(Mask, P + 1, E - P));
+  Result := (W = 'PROCEDURE') or (W = 'FUNCTION') or (W = 'CONSTRUCTOR')
+    or (W = 'DESTRUCTOR') or (W = 'OPERATOR');
+end;
+
+procedure DetectImplementationCaseMismatches(const Source: UnicodeString; var Blocks: TTypeBlockArray);
+var
+  Segments: TSourceSegmentArray;
+  Mask: UnicodeString = '';
+  Pos: Integer = 0;
+  WordStart: Integer = 0;
+  Len: Integer = 0;
+  Word1: UnicodeString = '';
+  Word2: UnicodeString = '';
+  P2: Integer = 0;
+  BI: Integer = 0;
+  MI: Integer = 0;
+  Note: UnicodeString = '';
+  Matched: Boolean = False;
+  NameIdx: TNameIndex;
+  NI: Integer = 0;
+  Key: UnicodeString = '';
+begin
+  Segments := TokenizeSegments(Source);
+  Mask := BuildCodeMask(Source, Segments);
+  Len := Length(Mask);
+  Pos := 1;
+  { Type names are identifiers (ASCII), so an upper-cased key finds
+    exactly the blocks SameIdent would; equal names are visited in
+    block order, as the original linear search did. }
+  NameIdx := TNameIndex.Create;
+  try
+    for BI := 0 to High(Blocks) do
+      NameIdx.Add(AsciiUpper(Blocks[BI].TypeName), BI);
+    NameIdx.Build;
+    while Pos <= Len do
+    begin
+      if IsIdentStartCharPublic(Mask[Pos]) then
+      begin
+        WordStart := Pos;
+        Word1 := ReadIdent(Mask, Pos);
+        if (Pos <= Len) and (Mask[Pos] = '.') and PrecededByRoutineKeyword(Mask, WordStart) then
+        begin
+          P2 := Pos + 1;
+          if (P2 <= Len) and IsIdentStartCharPublic(Mask[P2]) then
+          begin
+            Word2 := ReadIdent(Mask, P2);
+            Matched := False;
+            Key := AsciiUpper(Word1);
+            NI := NameIdx.FindFirst(Key);
+            while (NI >= 0) and (NI < NameIdx.Count) and (NameIdx.KeyAt(NI) = Key) do
+            begin
+              BI := NameIdx.ValueAt(NI);
+              Inc(NI);
+              for MI := 0 to High(Blocks[BI].Members) do
+              begin
+                if Blocks[BI].Members[MI].IsFloatingComment then
+                  Continue;
+                if not SameIdent(Blocks[BI].Members[MI].SortName, Word2) then
+                  Continue;
+                if (Blocks[BI].Members[MI].SortName <> Word2)
+                  and (Copy(Trim(Blocks[BI].Members[MI].RawText), 1, Length('// [PasMemberSort]'))
+                    <> '// [PasMemberSort]') then
+                begin
+                  Note := '// [PasMemberSort] Note: the implementation spells this '''
+                    + Word2 + ''' -- declared here as ''' + Blocks[BI].Members[MI].SortName + '''.';
+                  if BlockAlreadyHasNote(Blocks[BI], Note) then
+                    { already there from an earlier run }
+                  else if Blocks[BI].Members[MI].HasCaseMismatch then
+                  begin
+                    if System.Pos(Note, Blocks[BI].Members[MI].CaseMismatchNote) = 0 then
+                      Blocks[BI].Members[MI].CaseMismatchNote :=
+                        Blocks[BI].Members[MI].CaseMismatchNote + ' ' + Note;
+                  end
+                  else
+                  begin
+                    Blocks[BI].Members[MI].HasCaseMismatch := True;
+                    Blocks[BI].Members[MI].CaseMismatchNote := Note;
+                  end;
+                end;
+                Matched := True;
+                Break;
+              end;
+              if Matched then
+                Break;
+            end;
+            Pos := P2;
+            Continue;
+          end;
+        end;
+      end
+      else if IsIdentChar(Mask[Pos]) then
+      begin
+        while (Pos <= Len) and IsIdentChar(Mask[Pos]) do
+          Inc(Pos);
+      end
+      else
+        Inc(Pos);
+    end;
+  finally
+    NameIdx.Free;
+  end;
+end;
+
 { =====================================================================
   Implementation-section parsing.
   ===================================================================== }
@@ -1981,27 +1981,25 @@ begin
     Result := Lo;
 end;
 
-{ Index into Ctx.DirSegIdx of the first directive starting at or after
-  APos (Length(Ctx.DirSegIdx) if none). The span checks below run once
-  per item; starting them here instead of at the first directive of the
-  file keeps a unit with many directives from going quadratic. }
-function FirstDirectiveAtOrAfter(const Ctx: TImplContext; APos: Integer): Integer;
+{ Builds Ctx.DirSegIdx: the indices of every directive segment. }
+procedure BuildDirectiveIndex(var Ctx: TImplContext);
 var
-  Lo: Integer = 0;
-  Hi: Integer = 0;
-  Mid: Integer = 0;
+  K: Integer = 0;
+  N: Integer = 0;
 begin
-  Lo := 0;
-  Hi := Length(Ctx.DirSegIdx);
-  while Lo < Hi do
-  begin
-    Mid := (Lo + Hi) div 2;
-    if Ctx.Segments[Ctx.DirSegIdx[Mid]].StartPos < APos then
-      Lo := Mid + 1
-    else
-      Hi := Mid;
-  end;
-  Result := Lo;
+  Ctx.DirSegIdx := Default(TIntArray);
+  N := 0;
+  for K := 0 to High(Ctx.Segments) do
+    if Ctx.Segments[K].Kind = skDirective then
+      Inc(N);
+  SetLength(Ctx.DirSegIdx, N);
+  N := 0;
+  for K := 0 to High(Ctx.Segments) do
+    if Ctx.Segments[K].Kind = skDirective then
+    begin
+      Ctx.DirSegIdx[N] := K;
+      Inc(N);
+    end;
 end;
 
 { Positions of every line break in Ctx.Source, in order, so a line
@@ -2023,51 +2021,6 @@ begin
     if Ctx.Source[I] = #10 then
     begin
       Ctx.LineBreaks[N] := I;
-      Inc(N);
-    end;
-end;
-
-{ The 1-based line number of APos in Ctx.Source: 1 + the number of line
-  breaks before APos (APos clamped to the end of the text). }
-function LineOfPosIndexed(const Ctx: TImplContext; APos: Integer): Integer;
-var
-  Lo: Integer = 0;
-  Hi: Integer = 0;
-  Mid: Integer = 0;
-begin
-  if APos > Length(Ctx.Source) then
-    APos := Length(Ctx.Source);
-  { Count line breaks at positions <= APos - 1. }
-  Lo := 0;
-  Hi := Length(Ctx.LineBreaks);
-  while Lo < Hi do
-  begin
-    Mid := (Lo + Hi) div 2;
-    if Ctx.LineBreaks[Mid] <= APos - 1 then
-      Lo := Mid + 1
-    else
-      Hi := Mid;
-  end;
-  Result := Lo + 1;
-end;
-
-{ Builds Ctx.DirSegIdx: the indices of every directive segment. }
-procedure BuildDirectiveIndex(var Ctx: TImplContext);
-var
-  K: Integer = 0;
-  N: Integer = 0;
-begin
-  Ctx.DirSegIdx := Default(TIntArray);
-  N := 0;
-  for K := 0 to High(Ctx.Segments) do
-    if Ctx.Segments[K].Kind = skDirective then
-      Inc(N);
-  SetLength(Ctx.DirSegIdx, N);
-  N := 0;
-  for K := 0 to High(Ctx.Segments) do
-    if Ctx.Segments[K].Kind = skDirective then
-    begin
-      Ctx.DirSegIdx[N] := K;
       Inc(N);
     end;
 end;
@@ -2120,28 +2073,71 @@ begin
   end;
 end;
 
-{ Conditional-compilation nesting depth at APos, counting only the
-  directives in [AFrom, APos). }
-function ConditionalDepthAt(const Ctx: TImplContext; AFrom, APos: Integer): Integer;
+{ A comment's text without its delimiters (curly braces, "(* *)" or
+  "//"), trimmed. }
+function CommentInnerText(const Source: UnicodeString; const Seg: TSourceSegment): UnicodeString;
+var
+  S: UnicodeString = '';
+begin
+  S := Copy(Source, Seg.StartPos, Seg.EndPos - Seg.StartPos + 1);
+  if Copy(S, 1, 2) = '//' then
+    Delete(S, 1, 2)
+  else if Copy(S, 1, 2) = '(*' then
+  begin
+    Delete(S, 1, 2);
+    if Copy(S, Length(S) - 1, 2) = '*)' then
+      SetLength(S, Length(S) - 2);
+  end
+  else if Copy(S, 1, 1) = '{' then
+  begin
+    Delete(S, 1, 1);
+    if (S <> '') and (S[Length(S)] = '}') then
+      SetLength(S, Length(S) - 1);
+  end;
+  Result := Trim(S);
+end;
+
+{ True if any comment of the group Segments[AFirst..ALast] mentions,
+  as a whole word, ARoutineName or -- for prefixed names such as
+  "Ins_ELSE" -- the part after its last underscore ("ELSE"). }
+function CommentGroupMentionsName(const Ctx: TImplContext; AFirst, ALast: Integer;
+  const ARoutineName: UnicodeString): Boolean;
 var
   K: Integer = 0;
-  SI: Integer = 0;
-  Name: UnicodeString = '';
-  Arg: UnicodeString = '';
-  N: UnicodeString = '';
+  P: Integer = 0;
+  T: UnicodeString = '';
+  W: UnicodeString = '';
+  Tail: UnicodeString = '';
 begin
-  Result := 0;
-  for K := FirstDirectiveAtOrAfter(Ctx, AFrom) to High(Ctx.DirSegIdx) do
+  Result := False;
+  if ARoutineName = '' then
+    Exit;
+  Tail := '';
+  P := Length(ARoutineName);
+  while (P >= 1) and (ARoutineName[P] <> '_') do
+    Dec(P);
+  if (P >= 1) and (Length(ARoutineName) - P >= 2) then
+    Tail := Copy(ARoutineName, P + 1, Length(ARoutineName) - P);
+  for K := AFirst to ALast do
   begin
-    SI := Ctx.DirSegIdx[K];
-    if Ctx.Segments[SI].StartPos >= APos then
-      Break;
-    Name := ParseDirectiveName(Ctx.Source, Ctx.Segments[SI], Arg);
-    N := AsciiUpper(Name);
-    if (N = 'IF') or (N = 'IFDEF') or (N = 'IFNDEF') or (N = 'IFOPT') then
-      Inc(Result)
-    else if ((N = 'ENDIF') or (N = 'IFEND')) and (Result > 0) then
-      Dec(Result);
+    if not (Ctx.Segments[K].Kind in [skLineComment, skBlockComment]) then
+      Continue;
+    T := CommentInnerText(Ctx.Source, Ctx.Segments[K]);
+    P := 1;
+    while P <= Length(T) do
+    begin
+      if IsIdentStartCharPublic(T[P]) and ((P = 1) or not IsIdentChar(T[P - 1])) then
+      begin
+        W := ReadIdent(T, P);
+        if SameIdent(W, ARoutineName) or ((Tail <> '') and SameIdent(W, Tail)) then
+        begin
+          Result := True;
+          Exit;
+        end;
+      end
+      else
+        Inc(P);
+    end;
   end;
 end;
 
@@ -2215,27 +2211,6 @@ begin
   Result := True;
 end;
 
-{ Index of the first boundary whose StartPos is >= APos (Length(A) if
-  none); A must be in source order. }
-function FirstBoundaryAtOrAfter(const A: TBoundaryArray; APos: Integer): Integer;
-var
-  Lo: Integer = 0;
-  Hi: Integer = 0;
-  Mid: Integer = 0;
-begin
-  Lo := 0;
-  Hi := Length(A);
-  while Lo < Hi do
-  begin
-    Mid := (Lo + Hi) div 2;
-    if A[Mid].StartPos < APos then
-      Lo := Mid + 1
-    else
-      Hi := Mid;
-  end;
-  Result := Lo;
-end;
-
 { Finds the matching "$ELSE" (optional, first one at the same nesting
   level) and "$ENDIF" for the conditional opened at ADirs[AOpenIdx],
   honouring nesting. }
@@ -2270,6 +2245,121 @@ begin
     else
     end;
   end;
+end;
+
+{ Index of the first boundary whose StartPos is >= APos (Length(A) if
+  none); A must be in source order. }
+function FirstBoundaryAtOrAfter(const A: TBoundaryArray; APos: Integer): Integer;
+var
+  Lo: Integer = 0;
+  Hi: Integer = 0;
+  Mid: Integer = 0;
+begin
+  Lo := 0;
+  Hi := Length(A);
+  while Lo < Hi do
+  begin
+    Mid := (Lo + Hi) div 2;
+    if A[Mid].StartPos < APos then
+      Lo := Mid + 1
+    else
+      Hi := Mid;
+  end;
+  Result := Lo;
+end;
+
+{ Index into Ctx.DirSegIdx of the first directive starting at or after
+  APos (Length(Ctx.DirSegIdx) if none). The span checks below run once
+  per item; starting them here instead of at the first directive of the
+  file keeps a unit with many directives from going quadratic. }
+function FirstDirectiveAtOrAfter(const Ctx: TImplContext; APos: Integer): Integer;
+var
+  Lo: Integer = 0;
+  Hi: Integer = 0;
+  Mid: Integer = 0;
+begin
+  Lo := 0;
+  Hi := Length(Ctx.DirSegIdx);
+  while Lo < Hi do
+  begin
+    Mid := (Lo + Hi) div 2;
+    if Ctx.Segments[Ctx.DirSegIdx[Mid]].StartPos < APos then
+      Lo := Mid + 1
+    else
+      Hi := Mid;
+  end;
+  Result := Lo;
+end;
+
+{ Conditional-compilation nesting depth at APos, counting only the
+  directives in [AFrom, APos). }
+function ConditionalDepthAt(const Ctx: TImplContext; AFrom, APos: Integer): Integer;
+var
+  K: Integer = 0;
+  SI: Integer = 0;
+  Name: UnicodeString = '';
+  Arg: UnicodeString = '';
+  N: UnicodeString = '';
+begin
+  Result := 0;
+  for K := FirstDirectiveAtOrAfter(Ctx, AFrom) to High(Ctx.DirSegIdx) do
+  begin
+    SI := Ctx.DirSegIdx[K];
+    if Ctx.Segments[SI].StartPos >= APos then
+      Break;
+    Name := ParseDirectiveName(Ctx.Source, Ctx.Segments[SI], Arg);
+    N := AsciiUpper(Name);
+    if (N = 'IF') or (N = 'IFDEF') or (N = 'IFNDEF') or (N = 'IFOPT') then
+      Inc(Result)
+    else if ((N = 'ENDIF') or (N = 'IFEND')) and (Result > 0) then
+      Dec(Result);
+  end;
+end;
+
+{ True if the first line of S that contains any letter has capitals
+  only ("MANAGING THE STACK", "=== HELPERS ==="): the style of a
+  section heading, as opposed to a routine's documentation, which is
+  written in ordinary mixed case ("DUP[] : Duplicate top element",
+  "Function : Norm"). }
+function FirstWordedLineIsCapitals(const S: UnicodeString): Boolean;
+var
+  I: Integer = 0;
+  HasUpper: Boolean = False;
+  HasLower: Boolean = False;
+  C: WideChar = ' ';
+begin
+  HasUpper := False;
+  HasLower := False;
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if C = #10 then
+    begin
+      if HasUpper or HasLower then
+        Break;
+      Continue;
+    end;
+    if (C >= 'a') and (C <= 'z') then
+      HasLower := True
+    else if (C >= 'A') and (C <= 'Z') then
+      HasUpper := True;
+  end;
+  Result := HasUpper and not HasLower;
+end;
+
+{ True if S contains a letter or digit (as opposed to pure decoration
+  such as a row of "-" or "*"). }
+function HasAlphaNum(const S: UnicodeString): Boolean;
+var
+  I: Integer = 0;
+begin
+  Result := False;
+  for I := 1 to Length(S) do
+    if IsIdentChar(S[I]) and (S[I] <> '_') then
+    begin
+      Result := True;
+      Exit;
+    end;
 end;
 
 function IsRoutineHeaderKeyword(const AWord: UnicodeString): Boolean;
@@ -2371,6 +2461,189 @@ begin
     else
       Inc(P);
   end;
+end;
+
+{ True if S is exactly one type name -- "TForm1", "TOuter.TInner",
+  "TList<T>" -- and nothing else. }
+function IsSingleTypeName(const S: UnicodeString): Boolean;
+var
+  P: Integer = 1;
+  Len: Integer = 0;
+begin
+  Result := False;
+  Len := Length(S);
+  P := 1;
+  while True do
+  begin
+    if (P > Len) or not IsIdentStartCharPublic(S[P]) then
+      Exit;
+    while (P <= Len) and IsIdentChar(S[P]) do
+      Inc(P);
+    if (P <= Len) and (S[P] = '<') then
+      if not SkipGenericList(S, P) then
+        Exit;
+    if (P <= Len) and (S[P] = '.') then
+      Inc(P)
+    else
+      Break;
+  end;
+  Result := P > Len;
+end;
+
+{ True if comment segment K is a class-name divider in Lazarus's style:
+  its text is just a type name ("TForm1", "TOuter.TInner", "TList<T>")
+  naming the routine's own class AOwner or a type declared in this
+  unit. A single word that names no type ("TODO") is not one. }
+function IsClassNameDividerSegment(const Ctx: TImplContext; K: Integer;
+  const AOwner: UnicodeString): Boolean;
+var
+  T: UnicodeString = '';
+  N: UnicodeString = '';
+  LastPart: UnicodeString = '';
+  P: Integer = 0;
+  I: Integer = 0;
+begin
+  Result := False;
+  if not (Ctx.Segments[K].Kind in [skLineComment, skBlockComment]) then
+    Exit;
+  T := CommentInnerText(Ctx.Source, Ctx.Segments[K]);
+  if not IsSingleTypeName(T) then
+    Exit;
+  N := T;
+  P := Pos('<', N);
+  if P > 0 then
+    N := Copy(N, 1, P - 1);
+  LastPart := N;
+  P := Length(LastPart);
+  while (P >= 1) and (LastPart[P] <> '.') do
+    Dec(P);
+  if P >= 1 then
+    LastPart := Copy(LastPart, P + 1, Length(LastPart) - P);
+  if (AOwner <> '') and (SameIdent(T, AOwner) or SameIdent(N, AOwner)
+    or SameIdent(LastPart, AOwner)) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  for I := 0 to High(Ctx.Blocks) do
+    if SameIdent(Ctx.Blocks[I].TypeName, N)
+      or SameIdent(Ctx.Blocks[I].TypeName, LastPart) then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+{ True if the comment group Segments[AFirst..ALast] is a divider or a
+  heading rather than the documentation of the routine ARoutineName
+  below it:
+    * Lazarus's class-name divider -- a brace comment holding just
+      "TClassName" (one bare type name, optionally boxed in decoration
+      lines);
+    * pure decoration with no words at all ("//------");
+    * a section heading: its first worded line is in capitals
+      ("MANAGING THE FLOW OF CONTROL") and it does not mention the
+      routine -- a capitalised doc line names its routine
+      ("ELSE[] : ELSE" above Ins_ELSE).
+  These label or separate a stretch of code, not the routine that
+  happens to sit below them, so they stay where they are. }
+function IsDividerCommentGroup(const Ctx: TImplContext; AFirst, ALast: Integer;
+  const ARoutineName: UnicodeString): Boolean;
+var
+  K: Integer = 0;
+  Named: Integer = 0;
+  T: UnicodeString = '';
+begin
+  Result := False;
+  Named := 0;
+  for K := AFirst to ALast do
+  begin
+    if not (Ctx.Segments[K].Kind in [skLineComment, skBlockComment]) then
+      Continue;
+    T := CommentInnerText(Ctx.Source, Ctx.Segments[K]);
+    if not HasAlphaNum(T) then
+      Continue;
+    Inc(Named);
+    if (Named = 1) and FirstWordedLineIsCapitals(T) then
+    begin
+      Result := not CommentGroupMentionsName(Ctx, AFirst, ALast, ARoutineName);
+      Exit;
+    end;
+    if (Named > 1) or not IsSingleTypeName(T) then
+      Exit;
+  end;
+  Result := True;
+end;
+
+{ The 1-based line number of APos in Ctx.Source: 1 + the number of line
+  breaks before APos (APos clamped to the end of the text). }
+function LineOfPosIndexed(const Ctx: TImplContext; APos: Integer): Integer;
+var
+  Lo: Integer = 0;
+  Hi: Integer = 0;
+  Mid: Integer = 0;
+begin
+  if APos > Length(Ctx.Source) then
+    APos := Length(Ctx.Source);
+  { Count line breaks at positions <= APos - 1. }
+  Lo := 0;
+  Hi := Length(Ctx.LineBreaks);
+  while Lo < Hi do
+  begin
+    Mid := (Lo + Hi) div 2;
+    if Ctx.LineBreaks[Mid] <= APos - 1 then
+      Lo := Mid + 1
+    else
+      Hi := Mid;
+  end;
+  Result := Lo + 1;
+end;
+
+{ Why the conditional opened at ADirs[AOpenIdx] has no $ENDIF before
+  ASecEnd, the end of the implementation section. Usually it has one
+  further on: an initialization or finalization part (or the unit's final
+  "end.") starts inside one branch, as in
+    $IFDEF GTK2 ... finalization ... $ELSE ... $ENDIF
+  so the section ends inside the block. Only if no $ENDIF follows anywhere
+  is it really missing. }
+function OpenConditionalReason(const Ctx: TImplContext; const ADirs: TBoundaryArray;
+  AOpenIdx, ASecEnd: Integer): UnicodeString;
+var
+  AllB: TBoundaryArray;
+  K: Integer = 0;
+  OpenIdx: Integer = -1;
+  ElseIdx: Integer = 0;
+  CloseIdx: Integer = 0;
+  P: Integer = 0;
+  EndWord: UnicodeString = '';
+  OpenLine: UnicodeString = '';
+begin
+  OpenLine := UnicodeString(IntToStr(LineOfPosIndexed(Ctx, ADirs[AOpenIdx].StartPos)));
+  AllB := Default(TBoundaryArray);
+  CollectDirectiveBoundaries(Ctx.Source, Ctx.Segments, ADirs[AOpenIdx].StartPos,
+    Length(Ctx.Source), AllB);
+  for K := 0 to High(AllB) do
+    if AllB[K].StartPos = ADirs[AOpenIdx].StartPos then
+    begin
+      OpenIdx := K;
+      Break;
+    end;
+  if (OpenIdx < 0) or not FindMatchingIfdefNested(AllB, OpenIdx, ElseIdx, CloseIdx) then
+  begin
+    Result := 'an {$IF...} directive near line ' + OpenLine + ' has no matching {$ENDIF}';
+    Exit;
+  end;
+  { The word the section ends at: initialization, finalization or end. }
+  P := SkipSpaces(Ctx.Mask, ASecEnd + 1);
+  if (P <= Length(Ctx.Mask)) and IsIdentStartCharPublic(Ctx.Mask[P]) then
+    EndWord := LowerCase(ReadIdent(Ctx.Mask, P));
+  if (EndWord = 'initialization') or (EndWord = 'finalization') then
+    EndWord := 'its "' + EndWord + '" part starts'
+  else
+    EndWord := 'the unit ends';
+  Result := 'the conditional block from line ' + OpenLine + ' to line '
+    + UnicodeString(IntToStr(LineOfPosIndexed(Ctx, AllB[CloseIdx].StartPos)))
+    + ' runs past the end of the implementation section (' + EndWord + ' inside it)';
 end;
 
 { Consumes one full routine definition (header, optional trailing
@@ -2696,232 +2969,6 @@ begin
     Result := bcCode;
 end;
 
-{ A comment's text without its delimiters (curly braces, "(* *)" or
-  "//"), trimmed. }
-function CommentInnerText(const Source: UnicodeString; const Seg: TSourceSegment): UnicodeString;
-var
-  S: UnicodeString = '';
-begin
-  S := Copy(Source, Seg.StartPos, Seg.EndPos - Seg.StartPos + 1);
-  if Copy(S, 1, 2) = '//' then
-    Delete(S, 1, 2)
-  else if Copy(S, 1, 2) = '(*' then
-  begin
-    Delete(S, 1, 2);
-    if Copy(S, Length(S) - 1, 2) = '*)' then
-      SetLength(S, Length(S) - 2);
-  end
-  else if Copy(S, 1, 1) = '{' then
-  begin
-    Delete(S, 1, 1);
-    if (S <> '') and (S[Length(S)] = '}') then
-      SetLength(S, Length(S) - 1);
-  end;
-  Result := Trim(S);
-end;
-
-{ True if S contains a letter or digit (as opposed to pure decoration
-  such as a row of "-" or "*"). }
-function HasAlphaNum(const S: UnicodeString): Boolean;
-var
-  I: Integer = 0;
-begin
-  Result := False;
-  for I := 1 to Length(S) do
-    if IsIdentChar(S[I]) and (S[I] <> '_') then
-    begin
-      Result := True;
-      Exit;
-    end;
-end;
-
-{ True if S is exactly one type name -- "TForm1", "TOuter.TInner",
-  "TList<T>" -- and nothing else. }
-function IsSingleTypeName(const S: UnicodeString): Boolean;
-var
-  P: Integer = 1;
-  Len: Integer = 0;
-begin
-  Result := False;
-  Len := Length(S);
-  P := 1;
-  while True do
-  begin
-    if (P > Len) or not IsIdentStartCharPublic(S[P]) then
-      Exit;
-    while (P <= Len) and IsIdentChar(S[P]) do
-      Inc(P);
-    if (P <= Len) and (S[P] = '<') then
-      if not SkipGenericList(S, P) then
-        Exit;
-    if (P <= Len) and (S[P] = '.') then
-      Inc(P)
-    else
-      Break;
-  end;
-  Result := P > Len;
-end;
-
-{ True if the first line of S that contains any letter has capitals
-  only ("MANAGING THE STACK", "=== HELPERS ==="): the style of a
-  section heading, as opposed to a routine's documentation, which is
-  written in ordinary mixed case ("DUP[] : Duplicate top element",
-  "Function : Norm"). }
-function FirstWordedLineIsCapitals(const S: UnicodeString): Boolean;
-var
-  I: Integer = 0;
-  HasUpper: Boolean = False;
-  HasLower: Boolean = False;
-  C: WideChar = ' ';
-begin
-  HasUpper := False;
-  HasLower := False;
-  for I := 1 to Length(S) do
-  begin
-    C := S[I];
-    if C = #10 then
-    begin
-      if HasUpper or HasLower then
-        Break;
-      Continue;
-    end;
-    if (C >= 'a') and (C <= 'z') then
-      HasLower := True
-    else if (C >= 'A') and (C <= 'Z') then
-      HasUpper := True;
-  end;
-  Result := HasUpper and not HasLower;
-end;
-
-{ True if any comment of the group Segments[AFirst..ALast] mentions,
-  as a whole word, ARoutineName or -- for prefixed names such as
-  "Ins_ELSE" -- the part after its last underscore ("ELSE"). }
-function CommentGroupMentionsName(const Ctx: TImplContext; AFirst, ALast: Integer;
-  const ARoutineName: UnicodeString): Boolean;
-var
-  K: Integer = 0;
-  P: Integer = 0;
-  T: UnicodeString = '';
-  W: UnicodeString = '';
-  Tail: UnicodeString = '';
-begin
-  Result := False;
-  if ARoutineName = '' then
-    Exit;
-  Tail := '';
-  P := Length(ARoutineName);
-  while (P >= 1) and (ARoutineName[P] <> '_') do
-    Dec(P);
-  if (P >= 1) and (Length(ARoutineName) - P >= 2) then
-    Tail := Copy(ARoutineName, P + 1, Length(ARoutineName) - P);
-  for K := AFirst to ALast do
-  begin
-    if not (Ctx.Segments[K].Kind in [skLineComment, skBlockComment]) then
-      Continue;
-    T := CommentInnerText(Ctx.Source, Ctx.Segments[K]);
-    P := 1;
-    while P <= Length(T) do
-    begin
-      if IsIdentStartCharPublic(T[P]) and ((P = 1) or not IsIdentChar(T[P - 1])) then
-      begin
-        W := ReadIdent(T, P);
-        if SameIdent(W, ARoutineName) or ((Tail <> '') and SameIdent(W, Tail)) then
-        begin
-          Result := True;
-          Exit;
-        end;
-      end
-      else
-        Inc(P);
-    end;
-  end;
-end;
-
-{ True if the comment group Segments[AFirst..ALast] is a divider or a
-  heading rather than the documentation of the routine ARoutineName
-  below it:
-    * Lazarus's class-name divider -- a brace comment holding just
-      "TClassName" (one bare type name, optionally boxed in decoration
-      lines);
-    * pure decoration with no words at all ("//------");
-    * a section heading: its first worded line is in capitals
-      ("MANAGING THE FLOW OF CONTROL") and it does not mention the
-      routine -- a capitalised doc line names its routine
-      ("ELSE[] : ELSE" above Ins_ELSE).
-  These label or separate a stretch of code, not the routine that
-  happens to sit below them, so they stay where they are. }
-function IsDividerCommentGroup(const Ctx: TImplContext; AFirst, ALast: Integer;
-  const ARoutineName: UnicodeString): Boolean;
-var
-  K: Integer = 0;
-  Named: Integer = 0;
-  T: UnicodeString = '';
-begin
-  Result := False;
-  Named := 0;
-  for K := AFirst to ALast do
-  begin
-    if not (Ctx.Segments[K].Kind in [skLineComment, skBlockComment]) then
-      Continue;
-    T := CommentInnerText(Ctx.Source, Ctx.Segments[K]);
-    if not HasAlphaNum(T) then
-      Continue;
-    Inc(Named);
-    if (Named = 1) and FirstWordedLineIsCapitals(T) then
-    begin
-      Result := not CommentGroupMentionsName(Ctx, AFirst, ALast, ARoutineName);
-      Exit;
-    end;
-    if (Named > 1) or not IsSingleTypeName(T) then
-      Exit;
-  end;
-  Result := True;
-end;
-
-{ True if comment segment K is a class-name divider in Lazarus's style:
-  its text is just a type name ("TForm1", "TOuter.TInner", "TList<T>")
-  naming the routine's own class AOwner or a type declared in this
-  unit. A single word that names no type ("TODO") is not one. }
-function IsClassNameDividerSegment(const Ctx: TImplContext; K: Integer;
-  const AOwner: UnicodeString): Boolean;
-var
-  T: UnicodeString = '';
-  N: UnicodeString = '';
-  LastPart: UnicodeString = '';
-  P: Integer = 0;
-  I: Integer = 0;
-begin
-  Result := False;
-  if not (Ctx.Segments[K].Kind in [skLineComment, skBlockComment]) then
-    Exit;
-  T := CommentInnerText(Ctx.Source, Ctx.Segments[K]);
-  if not IsSingleTypeName(T) then
-    Exit;
-  N := T;
-  P := Pos('<', N);
-  if P > 0 then
-    N := Copy(N, 1, P - 1);
-  LastPart := N;
-  P := Length(LastPart);
-  while (P >= 1) and (LastPart[P] <> '.') do
-    Dec(P);
-  if P >= 1 then
-    LastPart := Copy(LastPart, P + 1, Length(LastPart) - P);
-  if (AOwner <> '') and (SameIdent(T, AOwner) or SameIdent(N, AOwner)
-    or SameIdent(LastPart, AOwner)) then
-  begin
-    Result := True;
-    Exit;
-  end;
-  for I := 0 to High(Ctx.Blocks) do
-    if SameIdent(Ctx.Blocks[I].TypeName, N)
-      or SameIdent(Ctx.Blocks[I].TypeName, LastPart) then
-    begin
-      Result := True;
-      Exit;
-    end;
-end;
-
 { Leading attachment for implementation routines -- the text that
   travels with a routine when it moves:
 
@@ -3107,6 +3154,27 @@ begin
   if (LineStart > AChunkStart) and (Ctx.Source[LineStart - 1] = #10) then
     AttachStart := LineStart;
   Result := AttachStart;
+end;
+
+function ResolveImplAttachmentsInText(const AText: UnicodeString; const Blocks: TTypeBlockArray;
+  const AQueries: TAttachQueryArray): TIntArray;
+var
+  Ctx: TImplContext;
+  K: Integer = 0;
+begin
+  Result := Default(TIntArray);
+  SetLength(Result, Length(AQueries));
+  if Length(AQueries) = 0 then
+    Exit;
+  Ctx.Source := AText;
+  Ctx.Segments := TokenizeSegments(AText);
+  Ctx.Mask := BuildCodeMask(AText, Ctx.Segments);
+  Ctx.Blocks := Blocks;
+  BuildDirectiveIndex(Ctx);
+  Ctx.LineBreaks := Default(TIntArray);
+  for K := 0 to High(AQueries) do
+    Result[K] := ResolveImplLeadingAttachment(Ctx, AQueries[K].ChunkStart, AQueries[K].CodeStart,
+      AQueries[K].RoutineName, AQueries[K].Owner);
 end;
 
 { Trailing attachment for implementation routines: only a comment on
@@ -3419,53 +3487,6 @@ begin
       Exit;
     end;
   end;
-end;
-
-{ Why the conditional opened at ADirs[AOpenIdx] has no $ENDIF before
-  ASecEnd, the end of the implementation section. Usually it has one
-  further on: an initialization or finalization part (or the unit's final
-  "end.") starts inside one branch, as in
-    $IFDEF GTK2 ... finalization ... $ELSE ... $ENDIF
-  so the section ends inside the block. Only if no $ENDIF follows anywhere
-  is it really missing. }
-function OpenConditionalReason(const Ctx: TImplContext; const ADirs: TBoundaryArray;
-  AOpenIdx, ASecEnd: Integer): UnicodeString;
-var
-  AllB: TBoundaryArray;
-  K: Integer = 0;
-  OpenIdx: Integer = -1;
-  ElseIdx: Integer = 0;
-  CloseIdx: Integer = 0;
-  P: Integer = 0;
-  EndWord: UnicodeString = '';
-  OpenLine: UnicodeString = '';
-begin
-  OpenLine := UnicodeString(IntToStr(LineOfPosIndexed(Ctx, ADirs[AOpenIdx].StartPos)));
-  AllB := Default(TBoundaryArray);
-  CollectDirectiveBoundaries(Ctx.Source, Ctx.Segments, ADirs[AOpenIdx].StartPos,
-    Length(Ctx.Source), AllB);
-  for K := 0 to High(AllB) do
-    if AllB[K].StartPos = ADirs[AOpenIdx].StartPos then
-    begin
-      OpenIdx := K;
-      Break;
-    end;
-  if (OpenIdx < 0) or not FindMatchingIfdefNested(AllB, OpenIdx, ElseIdx, CloseIdx) then
-  begin
-    Result := 'an {$IF...} directive near line ' + OpenLine + ' has no matching {$ENDIF}';
-    Exit;
-  end;
-  { The word the section ends at: initialization, finalization or end. }
-  P := SkipSpaces(Ctx.Mask, ASecEnd + 1);
-  if (P <= Length(Ctx.Mask)) and IsIdentStartCharPublic(Ctx.Mask[P]) then
-    EndWord := LowerCase(ReadIdent(Ctx.Mask, P));
-  if (EndWord = 'initialization') or (EndWord = 'finalization') then
-    EndWord := 'its "' + EndWord + '" part starts'
-  else
-    EndWord := 'the unit ends';
-  Result := 'the conditional block from line ' + OpenLine + ' to line '
-    + UnicodeString(IntToStr(LineOfPosIndexed(Ctx, AllB[CloseIdx].StartPos)))
-    + ' runs past the end of the implementation section (' + EndWord + ' inside it)';
 end;
 
 function ParseImplementationSection(const Source: UnicodeString;
@@ -3874,27 +3895,6 @@ begin
     IntfNames.Free;
   end;
   Result := True;
-end;
-
-function ResolveImplAttachmentsInText(const AText: UnicodeString; const Blocks: TTypeBlockArray;
-  const AQueries: TAttachQueryArray): TIntArray;
-var
-  Ctx: TImplContext;
-  K: Integer = 0;
-begin
-  Result := Default(TIntArray);
-  SetLength(Result, Length(AQueries));
-  if Length(AQueries) = 0 then
-    Exit;
-  Ctx.Source := AText;
-  Ctx.Segments := TokenizeSegments(AText);
-  Ctx.Mask := BuildCodeMask(AText, Ctx.Segments);
-  Ctx.Blocks := Blocks;
-  BuildDirectiveIndex(Ctx);
-  Ctx.LineBreaks := Default(TIntArray);
-  for K := 0 to High(AQueries) do
-    Result[K] := ResolveImplLeadingAttachment(Ctx, AQueries[K].ChunkStart, AQueries[K].CodeStart,
-      AQueries[K].RoutineName, AQueries[K].Owner);
 end;
 
 end.
