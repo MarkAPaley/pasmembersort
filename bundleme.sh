@@ -11,6 +11,12 @@
 #     the oldest Ubuntu LTS still supported;
 #   * pasmembersort-<version>-win64.zip, holding pasmembersort.exe from
 #     src/releases (skipped, with a note, if there is no .exe);
+#   * pasmembersort-<version>-setup-win64.exe, a Windows installer built
+#     from src/pasmembersort-setup.iss by Inno Setup's command-line
+#     compiler (ISCC.exe) running under Wine: it installs the .exe in its
+#     own folder, adds that to the PATH, and can be uninstalled from
+#     Settings > Apps (skipped, with a note, if Wine or Inno Setup is not
+#     installed; WINE, WINEPREFIX and ISCC choose them);
 #   * pasmembersort-<version>-win64.msix, the same .exe as an unsigned
 #     MSIX package for Microsoft Store submission (Partner Center signs
 #     it); needs python3 with Pillow;
@@ -195,6 +201,30 @@ unpack_appimage() {
     rm -f -- "$img"
 }
 
+# Linux path $1 (which must exist) as Wine sees it on its Z: drive.
+winpath() {
+    local p
+    p="$(readlink -f -- "$1")" || return 1
+    printf 'Z:%s\n' "${p//\//\\}"
+}
+
+# ISCC.exe in $WINEPREFIX: $ISCC if set, else the newest "Inno Setup <n>".
+find_iscc() {
+    local d f found=""
+    if [[ -n "${ISCC:-}" ]]; then
+        [[ -f "$ISCC" ]] || return 1
+        printf '%s\n' "$ISCC"; return 0
+    fi
+    for d in "$WINEPREFIX/drive_c/Program Files (x86)" \
+             "$WINEPREFIX/drive_c/Program Files"; do
+        for f in "$d"/Inno\ Setup\ */ISCC.exe; do
+            [[ -f "$f" ]] && found="$f"
+        done
+        if [[ -n "$found" ]]; then printf '%s\n' "$found"; return 0; fi
+    done
+    return 1
+}
+
 # The modification date of file $1, as YYYY-MM-DD (AppStream release date).
 file_date() { date -u -r "$1" +%Y-%m-%d; }
 
@@ -218,7 +248,8 @@ nothing (with --publish it only reads from GitLab).
 VERSION must have four parts and end in .0 (a Microsoft Store rule), and
 must not be lower than the last MSIX version built.
 Environment: LAZBUILD (lazbuild to use), LAZARUS_PCP (its config folder),
-PASMEMBERSORT (the pasmembersort that sorts the sources), GITLAB_TOKEN or GITLAB_TOKEN_FILE (default token.txt) for --publish.
+PASMEMBERSORT (the pasmembersort that sorts the sources), GITLAB_TOKEN or GITLAB_TOKEN_FILE (default token.txt) for --publish,
+WINE, WINEPREFIX (default ~/.wine) and ISCC (ISCC.exe) for the Windows installer.
 EOF
 }
 
@@ -610,6 +641,10 @@ if (( PUBLISH )); then
     # The files to link: those committed in src/releases for this version.
     ASSETS=("$APP_NAME-$V-x86_64.AppImage" "$APP_NAME-$V-x86_64.AppImage.zsync"
             "$APP_NAME-$V-win64.zip" "$APP_NAME-$V-SHA256SUMS.txt")
+    # The installer, when this version has one (it needs Wine to build).
+    if git -C src ls-files --error-unmatch -- "releases/$APP_NAME-$V-setup-win64.exe" >/dev/null 2>&1; then
+        ASSETS=("${ASSETS[@]:0:3}" "$APP_NAME-$V-setup-win64.exe" "${ASSETS[@]:3}")
+    fi
     for A in "${ASSETS[@]}"; do
         git -C src ls-files --error-unmatch -- "releases/$A" >/dev/null 2>&1 \
             || die "src/releases/$A is not committed -- package, copy it there and commit first."
@@ -722,6 +757,7 @@ if (( PUBLISH )); then
         esac
         TYPE=other
         [[ "$A" == *.AppImage || "$A" == *.zip ]] && TYPE=package
+        [[ "$A" == *.exe ]] && TYPE=package
         BODY="$(jq -n --arg n "$A" --arg u "$URL" --arg d "$DAP" --arg t "$TYPE" \
                 '{name:$n, url:$u, link_type:$t} + (if $d == "" then {} else {direct_asset_path:$d} end)')"
         if (( DRY )); then
@@ -840,7 +876,8 @@ if (( BUILD )); then
         echo "  * build the Linux and Windows modes with $LAZBUILD${LAZARUS_PCP:+ --pcp=$LAZARUS_PCP}"
         echo "  * copy src/releases/pasmembersort to AppDir/usr/bin"
         echo "  * package $APP_NAME-$BUILD_VERSION-x86_64.AppImage (+ .zsync)," \
-             "$APP_NAME-$BUILD_VERSION-win64.zip, $APP_NAME-$BUILD_VERSION-win64.msix and" \
+             "$APP_NAME-$BUILD_VERSION-win64.zip, $APP_NAME-$BUILD_VERSION-setup-win64.exe," \
+             "$APP_NAME-$BUILD_VERSION-win64.msix and" \
              "$APP_NAME-$BUILD_VERSION-SHA256SUMS.txt"
         echo "  * move all but the MSIX into src/releases, removing other versions' downloads there"
         exit 0
@@ -914,10 +951,10 @@ if (( DRY )); then
     DRY_WIN="${RELEASES:+$RELEASES/pasmembersort.exe}"
     if [[ -n "$DRY_WIN" && -f "$DRY_WIN" ]]; then
         DRY_WV="$(pe_version "$DRY_WIN" || echo "?")"
-        echo "  * $DRY_WIN, version $DRY_WV, as $APP_NAME-$DRY_WV-win64.zip and .msix"
+        echo "  * $DRY_WIN, version $DRY_WV, as $APP_NAME-$DRY_WV-win64.zip, -setup-win64.exe and .msix"
         [[ "$DRY_WV" == "$DRY_V" ]] || warn "The two executables carry different versions."
     else
-        echo "  * no pasmembersort.exe in src/releases: no zip or MSIX"
+        echo "  * no pasmembersort.exe in src/releases: no zip, installer or MSIX"
     fi
     echo "  * $APP_NAME-$DRY_V-SHA256SUMS.txt"
     echo "  * move all but the MSIX into ${RELEASES:-src/releases}, removing other versions' downloads there"
@@ -1133,6 +1170,7 @@ SUMS_VERSION="$VERSION"
 # name); point it at the stable URL instead, so AppImageUpdate finds the
 # file however GitLab redirects the permalink.
 ZSYNC=""
+SETUP_EXE=""
 if [[ -n "$UPDATE_INFO" ]]; then
     if [[ -f "$APPIMAGE.zsync" ]]; then
         ZSYNC="$APPIMAGE.zsync"
@@ -1169,7 +1207,7 @@ echo
 
 WINEXE="${RELEASES:+$RELEASES/pasmembersort.exe}"
 if [[ -z "$WINEXE" || ! -f "$WINEXE" ]]; then
-    echo "NOTE: no pasmembersort.exe found in src/releases -- Windows zip and MSIX skipped."
+    echo "NOTE: no pasmembersort.exe found in src/releases -- Windows zip, installer and MSIX skipped."
 else
     have zip || die "The zip command is not installed (on Debian/Ubuntu: sudo apt install zip)."
     WINVERSION="$(pe_version "$WINEXE" || true)"
@@ -1194,6 +1232,54 @@ else
     OUTPUTS+=("$WINZIP")
     [[ "$WINVERSION" == "$VERSION" ]] || SUMS_VERSION="$VERSION+$WINVERSION"
     echo
+
+    # The installer: Inno Setup's ISCC.exe, run under Wine.
+    SETUP_BASE="$APP_NAME-$WINVERSION-setup-win64"
+    ISS="${SRC:-src}/pasmembersort-setup.iss"
+    WINE="${WINE:-wine}"
+    export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
+    ISCC_EXE=""
+    if [[ ! -f "$ISS" ]]; then
+        echo "NOTE: no $ISS -- Windows installer skipped."
+    elif ! have "$WINE"; then
+        echo "NOTE: $WINE is not installed -- Windows installer skipped (it runs Inno Setup)."
+    elif [[ "$(readlink -- "$WINEPREFIX/dosdevices/z:" 2>/dev/null || true)" != "/" ]]; then
+        echo "NOTE: drive Z: in $WINEPREFIX does not map to / -- Windows installer skipped." \
+             "Add it back with winecfg (Drives tab, Autodetect)."
+    elif ! ISCC_EXE="$(find_iscc)"; then
+        echo "NOTE: Inno Setup's ISCC.exe was not found in $WINEPREFIX -- Windows installer" \
+             "skipped (set WINEPREFIX or ISCC)."
+    else
+        echo "===== Building $SETUP_BASE.exe with $(basename -- "$(dirname -- "$ISCC_EXE")") (Wine) ====="
+        rm -f -- "$SETUP_BASE.exe"
+        # The installer's own icon, made from the program's logo.
+        SETUP_ICO="$WORK/setup.ico"
+        python3 -I -c 'import sys; from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGBA")
+im.save(sys.argv[2], sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256) if s <= max(im.size)] or [im.size])' \
+            "$ICON_PNG" "$SETUP_ICO" || SETUP_ICO=""
+        # /Q: errors only. WINEDEBUG=-all hides Wine's chatter; the DLL
+        # overrides stop a first run from offering Wine Mono and Gecko.
+        # The output goes to a log file: a wineserver that wine starts
+        # stays running and keeps whatever it was given open, so piping
+        # this script into another program would never finish.
+        ISCC_LOG="$WORK/iscc.log"
+        if ! WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=' \
+                "$WINE" "$ISCC_EXE" /Q \
+                "/O$(winpath .)" "/F$SETUP_BASE" \
+                "/DPasmVersion=$WINVERSION" \
+                "/DPasmExe=$(winpath "$WINEXE")" \
+                "/DPasmRoot=$(winpath "$(dirname -- "$ISS")")" \
+                ${SETUP_ICO:+"/DPasmIcon=$(winpath "$SETUP_ICO")"} \
+                "$(winpath "$ISS")" < /dev/null > "$ISCC_LOG" 2>&1; then
+            cat -- "$ISCC_LOG" >&2
+            die "Inno Setup could not build $SETUP_BASE.exe -- see its messages above."
+        fi
+        [[ -f "$SETUP_BASE.exe" ]] || die "Inno Setup finished, but $SETUP_BASE.exe is missing."
+        SETUP_EXE="$SETUP_BASE.exe"
+        OUTPUTS+=("$SETUP_EXE")
+        echo
+    fi
 
     # The Store needs Major.Minor.Build.0, each part at most 65535.
     MSIX="$APP_NAME-$WINVERSION-win64.msix"
@@ -1263,12 +1349,13 @@ MOVED=()
 if [[ -n "$RELEASES" ]]; then
     echo "===== Moving the downloads into $RELEASES ====="
     KEEP=()
-    for F in "$APPIMAGE" ${ZSYNC:+"$ZSYNC"} ${WINZIP:+"$WINZIP"} "$SUMS"; do
+    for F in "$APPIMAGE" ${ZSYNC:+"$ZSYNC"} ${WINZIP:+"$WINZIP"} ${SETUP_EXE:+"$SETUP_EXE"} "$SUMS"; do
         [[ -f "$F" ]] || continue
         KEEP+=("$(basename -- "$F")")
     done
     for OLD in "$RELEASES/$APP_NAME"-*-x86_64.AppImage "$RELEASES/$APP_NAME"-*-x86_64.AppImage.zsync \
-               "$RELEASES/$APP_NAME"-*-win64.zip "$RELEASES/$APP_NAME"-*-SHA256SUMS.txt; do
+               "$RELEASES/$APP_NAME"-*-win64.zip "$RELEASES/$APP_NAME"-*-setup-win64.exe \
+               "$RELEASES/$APP_NAME"-*-SHA256SUMS.txt; do
         [[ -f "$OLD" ]] || continue
         printf '%s\n' "${KEEP[@]}" | grep -qxF -- "$(basename -- "$OLD")" && continue
         rm -f -- "$OLD"
@@ -1284,7 +1371,7 @@ if [[ -n "$RELEASES" ]]; then
     echo
 else
     warn "No src/releases folder found -- the downloads stay here."
-    MOVED=("$APPIMAGE" ${ZSYNC:+"$ZSYNC"} ${WINZIP:+"$WINZIP"} "$SUMS")
+    MOVED=("$APPIMAGE" ${ZSYNC:+"$ZSYNC"} ${WINZIP:+"$WINZIP"} ${SETUP_EXE:+"$SETUP_EXE"} "$SUMS")
 fi
 
 echo "===== Created ====="
