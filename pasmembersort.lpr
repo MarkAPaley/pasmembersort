@@ -46,41 +46,53 @@ var
   WaitStart: QWord = 0;
   StillWorkingShown: Boolean = False;
 
+{ The counts for a result line, in brackets after a space; '' if there
+  are none to show. }
+function Counts(AJob: TFileJob; ADryRun: Boolean): string;
+begin
+  Result := JobCountsText(AJob.TypeBlocksSorted, AJob.TypeBlocksSkipped,
+    AJob.ImplRunsSorted, AJob.ImplRoutinesGathered, ADryRun);
+  if Result <> '' then
+    Result := ' (' + Result + ')';
+end;
+
 { Prints one finished job's result line and log, and adds its counts to
-  the run totals. }
+  the run totals. Result lines are word-wrapped to a console window's
+  width, continuing indented by ResultIndent. }
 procedure ReportJob(AJob: TFileJob);
+const
+  ResultIndent = 4;
+var
+  Line: string = '';
 begin
   if AJob.Success then
   begin
     if Options.DryRun or Options.ShowDiff then
     begin
       if AJob.WouldChange then
-        WriteLn(UTF8Encode(string(AJob.InputFile) + ': ' + ActionWord
-          + ' (' + IntToStr(AJob.TypeBlocksSorted) + ' type(s), '
-          + IntToStr(AJob.ImplRunsSorted) + ' implementation run(s), '
-          + IntToStr(AJob.ImplRoutinesGathered) + ' routine(s) gathered)'))
+        WriteWrapped(UTF8Encode(string(AJob.InputFile)) + ': ' + ActionWord
+          + Counts(AJob, True), ResultIndent)
       else
-        WriteLn(UTF8Encode(string(AJob.InputFile) + ': already sorted, no change'));
+        WriteWrapped(UTF8Encode(string(AJob.InputFile)) + ': already sorted, no change', ResultIndent);
       if Options.ShowDiff and AJob.WouldChange then
         WriteLn(UTF8Encode(string(AJob.DiffText)));
     end
     else if Options.InPlace then
     begin
       if AJob.Written then
-        WriteLn(UTF8Encode(string(AJob.InputFile) + ': sorted in place ('
-          + IntToStr(AJob.TypeBlocksSorted) + ' type(s) sorted, '
-          + IntToStr(AJob.TypeBlocksSkipped) + ' left unchanged, '
-          + IntToStr(AJob.ImplRunsSorted) + ' implementation run(s) sorted, '
-          + IntToStr(AJob.ImplRoutinesGathered) + ' routine(s) gathered)'))
+        WriteWrapped(UTF8Encode(string(AJob.InputFile)) + ': sorted in place'
+          + Counts(AJob, False), ResultIndent)
       else
-        WriteLn(UTF8Encode(string(AJob.InputFile) + ': already sorted, not rewritten'));
+        WriteWrapped(UTF8Encode(string(AJob.InputFile)) + ': already sorted, not rewritten', ResultIndent);
     end
     else
-      WriteLn(UTF8Encode(string(AJob.InputFile) + ' -> ' + string(AJob.OutputFile)
-        + ' (' + IntToStr(AJob.TypeBlocksSorted) + ' type(s) sorted, '
-        + IntToStr(AJob.TypeBlocksSkipped) + ' left unchanged, '
-        + IntToStr(AJob.ImplRunsSorted) + ' implementation run(s) sorted, '
-        + IntToStr(AJob.ImplRoutinesGathered) + ' routine(s) gathered)'));
+    begin
+      Line := Counts(AJob, False);
+      if Line = '' then
+        Line := ' (already sorted)';
+      WriteWrapped(UTF8Encode(string(AJob.InputFile) + ' -> ' + string(AJob.OutputFile)) + Line,
+        ResultIndent);
+    end;
     Inc(TotalSorted, AJob.TypeBlocksSorted);
     Inc(TotalSkipped, AJob.TypeBlocksSkipped);
     Inc(TotalImplRuns, AJob.ImplRunsSorted);
@@ -192,13 +204,13 @@ begin
 
   WriteLn('');
   if Options.DryRun or Options.ShowDiff then
-    WriteLn(Format('Done: %d file(s), %d would change, %d type(s), '
+    WriteWrapped(Format('Done: %d file(s), %d would change, %d type(s), '
       + '%d implementation run(s), %d routine(s) gathered, %d failed.',
-      [Length(InputFiles), TotalWouldChange, TotalSorted, TotalImplRuns, TotalGathered, TotalFailed]))
+      [Length(InputFiles), TotalWouldChange, TotalSorted, TotalImplRuns, TotalGathered, TotalFailed]), 6)
   else
-    WriteLn(Format('Done: %d file(s), %d type(s) sorted, %d left unchanged, '
+    WriteWrapped(Format('Done: %d file(s), %d type(s) sorted, %d left unchanged, '
       + '%d implementation run(s) sorted, %d routine(s) gathered, %d failed.',
-      [Length(InputFiles), TotalSorted, TotalSkipped, TotalImplRuns, TotalGathered, TotalFailed]));
+      [Length(InputFiles), TotalSorted, TotalSkipped, TotalImplRuns, TotalGathered, TotalFailed]), 6);
   PrintRunFooter;
 
   if TotalFailed > 0 then
