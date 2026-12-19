@@ -83,8 +83,10 @@
 # It needs a GitLab personal access token with the "api" scope, in
 # $GITLAB_TOKEN or in the file $GITLAB_TOKEN_FILE (default: token.txt
 # next to this script). The token is never printed or put on a command
-# line. The release notes come from release-notes-VERSION.md next to
-# this script if it exists, else from the tagged commit's message.
+# line. The release notes come from src/release-notes/pasmembersort-
+# VERSION-notes.md (tracked: commit it before publishing), else from
+# release-notes-VERSION.md in the folder above src, else from the tagged
+# commit's message.
 
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
@@ -707,15 +709,20 @@ if (( PUBLISH )); then
         api_fail "Could not look up tag $V" "$CODE"
     fi
 
-    # The notes: release-notes-VERSION.md, else the tagged commit's
-    # message without its subject line and trailers.
-    if [[ -f "release-notes-$V.md" ]]; then
-        NOTES="$(cat -- "release-notes-$V.md")"
-        echo "Notes: from release-notes-$V.md."
+    # The notes: src/release-notes/pasmembersort-VERSION-notes.md, else
+    # release-notes-VERSION.md, else the tagged commit's message without
+    # its subject line and trailers.
+    NOTES_FILE=""
+    for F in "src/release-notes/pasmembersort-$V-notes.md" "release-notes-$V.md"; do
+        if [[ -z "$NOTES_FILE" && -f "$F" ]]; then NOTES_FILE="$F"; fi
+    done
+    if [[ -n "$NOTES_FILE" ]]; then
+        NOTES="$(cat -- "$NOTES_FILE")"
+        echo "Notes: from $NOTES_FILE."
     else
         NOTES="$(git -C src log -1 --format=%b "$SHA" | grep -v -E '^(Co-Authored-By|Signed-off-by):' \
                  | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')"
-        echo "Notes: from the message of commit ${SHA:0:8} (no release-notes-$V.md found)."
+        echo "Notes: from the message of commit ${SHA:0:8} (no notes file for $V found)."
     fi
 
     CODE="$(api GET "/releases/$(jq -rn --arg t "$V" '$t|@uri')")"
