@@ -32,7 +32,7 @@ function RewriteSource(const Source: UnicodeString; const Blocks: TTypeBlockArra
 implementation
 
 uses
-  uPasMemberParser;
+  uPasMemberParser, uSmart;
 
 const
   { The working text is LF-only (uFileEncoding normalizes on read and
@@ -49,6 +49,7 @@ end;
 function RenderBlockText(Block: TTypeBlockInfo): UnicodeString;
 var
   SB: TUnicodeStringBuilder;
+  SBOwner: specialize TOwned<TUnicodeStringBuilder>;
   I: Integer = 0;
   CurVisibility: TVisibilityKind;
   CurRegion: UnicodeString = '';
@@ -66,91 +67,87 @@ var
   end;
 
 begin
-  SB := TUnicodeStringBuilder.Create;
-  try
-    CurVisibility := vsImplicitDefault;
-    VisIndent := Block.IndentText;
-    { Members always sit one level deeper than the visibility keywords
-      and the closing "end" -- including members that come before any
-      visibility keyword. }
-    MemberIndent := VisIndent + Block.IndentText;
-    Emit(SB, Block.HeaderText);
-    Emit(SB, UEol);
-    for I := 0 to High(Block.Members) do
+  SB := SBOwner.Own(TUnicodeStringBuilder.Create);
+  CurVisibility := vsImplicitDefault;
+  VisIndent := Block.IndentText;
+  { Members always sit one level deeper than the visibility keywords
+    and the closing "end" -- including members that come before any
+    visibility keyword. }
+  MemberIndent := VisIndent + Block.IndentText;
+  Emit(SB, Block.HeaderText);
+  Emit(SB, UEol);
+  for I := 0 to High(Block.Members) do
+  begin
+    if (not HaveCurrent) or (Block.Members[I].Visibility <> CurVisibility) then
     begin
-      if (not HaveCurrent) or (Block.Members[I].Visibility <> CurVisibility) then
+      if HaveCurrent and (CurRegion <> '') then
       begin
-        if HaveCurrent and (CurRegion <> '') then
-        begin
-          EmitBlankIfNeeded;
-          Emit(SB, MemberIndent);
-          Emit(SB, '{$ENDREGION}');
-          Emit(SB, UEol);
-          CurRegion := '';
-        end;
-        CurVisibility := Block.Members[I].Visibility;
-        Kw := VisibilityKeyword(CurVisibility);
-        if Kw <> '' then
-        begin
-          EmitBlankIfNeeded;
-          Emit(SB, VisIndent);
-          Emit(SB, Kw);
-          Emit(SB, UEol);
-          NeedBlankBefore := False;
-        end;
-        HaveCurrent := True;
-      end;
-      if Block.Members[I].RegionName <> CurRegion then
-      begin
-        if CurRegion <> '' then
-        begin
-          EmitBlankIfNeeded;
-          Emit(SB, MemberIndent);
-          Emit(SB, '{$ENDREGION}');
-          Emit(SB, UEol);
-        end;
-        CurRegion := Block.Members[I].RegionName;
-        if CurRegion <> '' then
-        begin
-          EmitBlankIfNeeded;
-          Emit(SB, MemberIndent);
-          Emit(SB, '{$REGION ''');
-          Emit(SB, CurRegion);
-          Emit(SB, '''}');
-          Emit(SB, UEol);
-          NeedBlankBefore := False;
-        end;
-      end;
-      if (not Block.Members[I].IsFloatingComment) and Block.Members[I].HasCaseMismatch then
-      begin
+        EmitBlankIfNeeded;
         Emit(SB, MemberIndent);
-        Emit(SB, Block.Members[I].CaseMismatchNote);
+        Emit(SB, '{$ENDREGION}');
+        Emit(SB, UEol);
+        CurRegion := '';
+      end;
+      CurVisibility := Block.Members[I].Visibility;
+      Kw := VisibilityKeyword(CurVisibility);
+      if Kw <> '' then
+      begin
+        EmitBlankIfNeeded;
+        Emit(SB, VisIndent);
+        Emit(SB, Kw);
+        Emit(SB, UEol);
+        NeedBlankBefore := False;
+      end;
+      HaveCurrent := True;
+    end;
+    if Block.Members[I].RegionName <> CurRegion then
+    begin
+      if CurRegion <> '' then
+      begin
+        EmitBlankIfNeeded;
+        Emit(SB, MemberIndent);
+        Emit(SB, '{$ENDREGION}');
         Emit(SB, UEol);
       end;
-      Emit(SB, MemberIndent);
-      Emit(SB, Block.Members[I].RawText);
-      Emit(SB, UEol);
-      { A blank line is only ever wanted ahead of the next *structural*
-        boundary (a new visibility keyword, or a region opening/closing)
-        -- never between two ordinary members sitting in the same
-        visibility section and region. Those boundaries each call
-        EmitBlankIfNeeded themselves, so all this needs to do is arm
-        the flag for whichever one (if any) comes next. }
-      NeedBlankBefore := True;
+      CurRegion := Block.Members[I].RegionName;
+      if CurRegion <> '' then
+      begin
+        EmitBlankIfNeeded;
+        Emit(SB, MemberIndent);
+        Emit(SB, '{$REGION ''');
+        Emit(SB, CurRegion);
+        Emit(SB, '''}');
+        Emit(SB, UEol);
+        NeedBlankBefore := False;
+      end;
     end;
-    if HaveCurrent and (CurRegion <> '') then
+    if (not Block.Members[I].IsFloatingComment) and Block.Members[I].HasCaseMismatch then
     begin
-      EmitBlankIfNeeded;
       Emit(SB, MemberIndent);
-      Emit(SB, '{$ENDREGION}');
+      Emit(SB, Block.Members[I].CaseMismatchNote);
       Emit(SB, UEol);
     end;
-    Emit(SB, VisIndent);
-    Emit(SB, Block.FooterText);
-    Result := UnicodeString(SB.ToString);
-  finally
-    SB.Free;
+    Emit(SB, MemberIndent);
+    Emit(SB, Block.Members[I].RawText);
+    Emit(SB, UEol);
+    { A blank line is only ever wanted ahead of the next *structural*
+      boundary (a new visibility keyword, or a region opening/closing)
+      -- never between two ordinary members sitting in the same
+      visibility section and region. Those boundaries each call
+      EmitBlankIfNeeded themselves, so all this needs to do is arm
+      the flag for whichever one (if any) comes next. }
+    NeedBlankBefore := True;
   end;
+  if HaveCurrent and (CurRegion <> '') then
+  begin
+    EmitBlankIfNeeded;
+    Emit(SB, MemberIndent);
+    Emit(SB, '{$ENDREGION}');
+    Emit(SB, UEol);
+  end;
+  Emit(SB, VisIndent);
+  Emit(SB, Block.FooterText);
+  Result := UnicodeString(SB.ToString);
 end;
 
 type
@@ -320,6 +317,7 @@ function RewriteSource(const Source: UnicodeString; const Blocks: TTypeBlockArra
   APlan: TImplPlan; var ALog: TProcessLogArray): UnicodeString;
 var
   RW: TRewriter;
+  RWOwner: specialize TOwned<TRewriter>;
   I: Integer = 0;
   Attempt: Integer = 0;
   Order: TIntArray;
@@ -329,6 +327,7 @@ var
   function RenderOnce: UnicodeString;
   var
     SB: TUnicodeStringBuilder;
+    SBOwner: specialize TOwned<TUnicodeStringBuilder>;
     G: Integer = 0;
     GI: Integer = 0;
     K: Integer = 0;
@@ -342,74 +341,70 @@ var
     Item: TImplItem;
   begin
     RW.ClearAnchors;
-    SB := TUnicodeStringBuilder.Create;
-    try
-      Cur := 1;
-      for G := 0 to High(Order) do
+    SB := SBOwner.Own(TUnicodeStringBuilder.Create);
+    Cur := 1;
+    for G := 0 to High(Order) do
+    begin
+      GI := Order[G];
+      SpanStart := APlan.Items[APlan.Groups[GI].FirstItem].StartPos;
+      SpanEnd := APlan.Items[APlan.Groups[GI].LastItem].EndPos;
+      if Length(APlan.Groups[GI].NewOrder) = 0 then
       begin
-        GI := Order[G];
-        SpanStart := APlan.Items[APlan.Groups[GI].FirstItem].StartPos;
-        SpanEnd := APlan.Items[APlan.Groups[GI].LastItem].EndPos;
-        if Length(APlan.Groups[GI].NewOrder) = 0 then
+        { Every routine of this run was gathered elsewhere: drop the run
+          together with the whitespace that followed it, so the items
+          around it keep exactly one separator between them. That
+          separator is the wider of the two that surrounded the run
+          (a blank line on either side is kept), and it never includes
+          the indentation at the start of the next line, which belongs
+          to whatever comes next. }
+        BeforeBreaks := 0;
+        P := SpanStart - 1;
+        while (P >= 1) and (Source[P] <= ' ') do
         begin
-          { Every routine of this run was gathered elsewhere: drop the run
-            together with the whitespace that followed it, so the items
-            around it keep exactly one separator between them. That
-            separator is the wider of the two that surrounded the run
-            (a blank line on either side is kept), and it never includes
-            the indentation at the start of the next line, which belongs
-            to whatever comes next. }
-          BeforeBreaks := 0;
-          P := SpanStart - 1;
-          while (P >= 1) and (Source[P] <= ' ') do
-          begin
-            if Source[P] = #10 then
-              Inc(BeforeBreaks);
-            Dec(P);
-          end;
-          P := SpanEnd + 1;
-          LastLineBreak := 0;
-          AfterBreaks := 0;
-          while (P <= Length(Source)) and (Source[P] <= ' ') do
-          begin
-            if Source[P] = #10 then
-            begin
-              Inc(AfterBreaks);
-              { Drop line breaks only up to as many as already precede
-                the run; any extra ones after it stay. }
-              if AfterBreaks <= BeforeBreaks then
-                LastLineBreak := P;
-            end;
-            Inc(P);
-          end;
-          if AfterBreaks = 0 then
-            SpanEnd := P - 1
-          else if LastLineBreak > 0 then
-            SpanEnd := LastLineBreak;
+          if Source[P] = #10 then
+            Inc(BeforeBreaks);
+          Dec(P);
         end;
-        if SpanStart > Cur then
-          RW.AppendSpan(SB, Cur, SpanStart - 1);
-        for K := 1 to APlan.Groups[GI].ExtraBreaks do
-          SB.Append(UEol);
-        for K := 0 to High(APlan.Groups[GI].NewOrder) do
+        P := SpanEnd + 1;
+        LastLineBreak := 0;
+        AfterBreaks := 0;
+        while (P <= Length(Source)) and (Source[P] <= ' ') do
         begin
-          if K > 0 then
+          if Source[P] = #10 then
           begin
-            SB.Append(UEol);
-            SB.Append(UEol);
+            Inc(AfterBreaks);
+            { Drop line breaks only up to as many as already precede
+              the run; any extra ones after it stay. }
+            if AfterBreaks <= BeforeBreaks then
+              LastLineBreak := P;
           end;
-          Item := APlan.Items[APlan.Groups[GI].NewOrder[K]];
-          RW.AppendSpan(SB, Item.StartPos, Item.EndPos);
+          Inc(P);
         end;
-        GroupOutEnd[GI] := SB.Length;
-        Cur := SpanEnd + 1;
+        if AfterBreaks = 0 then
+          SpanEnd := P - 1
+        else if LastLineBreak > 0 then
+          SpanEnd := LastLineBreak;
       end;
-      if Cur <= Length(Source) then
-        RW.AppendSpan(SB, Cur, Length(Source));
-      Result := UnicodeString(SB.ToString);
-    finally
-      SB.Free;
+      if SpanStart > Cur then
+        RW.AppendSpan(SB, Cur, SpanStart - 1);
+      for K := 1 to APlan.Groups[GI].ExtraBreaks do
+        SB.Append(UEol);
+      for K := 0 to High(APlan.Groups[GI].NewOrder) do
+      begin
+        if K > 0 then
+        begin
+          SB.Append(UEol);
+          SB.Append(UEol);
+        end;
+        Item := APlan.Items[APlan.Groups[GI].NewOrder[K]];
+        RW.AppendSpan(SB, Item.StartPos, Item.EndPos);
+      end;
+      GroupOutEnd[GI] := SB.Length;
+      Cur := SpanEnd + 1;
     end;
+    if Cur <= Length(Source) then
+      RW.AppendSpan(SB, Cur, Length(Source));
+    Result := UnicodeString(SB.ToString);
   end;
 
   function IsDropped(AGroup: Integer): Boolean;
@@ -557,19 +552,15 @@ begin
     SetLength(GroupOutEnd, Length(APlan.Groups));
     MapItemsToGroups;
   end;
-  RW := TRewriter.Create(Source, Blocks);
-  try
-    Result := RenderOnce;
-    if Length(Order) > 0 then
-      for Attempt := 1 to MaxExtraBreaks do
-      begin
-        if not AddBreaksWhereAttachmentChanges(Result) then
-          Break;
-        Result := RenderOnce;
-      end;
-  finally
-    RW.Free;
-  end;
+  RW := RWOwner.Own(TRewriter.Create(Source, Blocks));
+  Result := RenderOnce;
+  if Length(Order) > 0 then
+    for Attempt := 1 to MaxExtraBreaks do
+    begin
+      if not AddBreaksWhereAttachmentChanges(Result) then
+        Break;
+      Result := RenderOnce;
+    end;
 end;
 
 end.

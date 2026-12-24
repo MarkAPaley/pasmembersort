@@ -71,6 +71,9 @@ function ResolveImplAttachmentsInText(const AText: UnicodeString; const Blocks: 
 
 implementation
 
+uses
+  uSmart;
+
 { ---------------------------------------------------------------------
   Small scanning helpers shared by every pass below. All of them work
   on the masked source (comments, directives and string literals
@@ -1840,6 +1843,7 @@ var
   Note: UnicodeString = '';
   Matched: Boolean = False;
   NameIdx: TNameIndex;
+  NameIdxOwner: specialize TOwned<TNameIndex>;
   NI: Integer = 0;
   Key: UnicodeString = '';
 begin
@@ -1850,77 +1854,73 @@ begin
   { Type names are identifiers (ASCII), so an upper-cased key finds
     exactly the blocks SameIdent would; equal names are visited in
     block order, as the original linear search did. }
-  NameIdx := TNameIndex.Create;
-  try
-    for BI := 0 to High(Blocks) do
-      NameIdx.Add(AsciiUpper(Blocks[BI].TypeName), BI);
-    NameIdx.Build;
-    while Pos <= Len do
+  NameIdx := NameIdxOwner.Own(TNameIndex.Create);
+  for BI := 0 to High(Blocks) do
+    NameIdx.Add(AsciiUpper(Blocks[BI].TypeName), BI);
+  NameIdx.Build;
+  while Pos <= Len do
+  begin
+    if IsIdentStartCharPublic(Mask[Pos]) then
     begin
-      if IsIdentStartCharPublic(Mask[Pos]) then
+      WordStart := Pos;
+      Word1 := ReadIdent(Mask, Pos);
+      if (Pos <= Len) and (Mask[Pos] = '.') and PrecededByRoutineKeyword(Mask, WordStart) then
       begin
-        WordStart := Pos;
-        Word1 := ReadIdent(Mask, Pos);
-        if (Pos <= Len) and (Mask[Pos] = '.') and PrecededByRoutineKeyword(Mask, WordStart) then
+        P2 := Pos + 1;
+        if (P2 <= Len) and IsIdentStartCharPublic(Mask[P2]) then
         begin
-          P2 := Pos + 1;
-          if (P2 <= Len) and IsIdentStartCharPublic(Mask[P2]) then
+          Word2 := ReadIdent(Mask, P2);
+          Matched := False;
+          Key := AsciiUpper(Word1);
+          NI := NameIdx.FindFirst(Key);
+          while (NI >= 0) and (NI < NameIdx.Count) and (NameIdx.KeyAt(NI) = Key) do
           begin
-            Word2 := ReadIdent(Mask, P2);
-            Matched := False;
-            Key := AsciiUpper(Word1);
-            NI := NameIdx.FindFirst(Key);
-            while (NI >= 0) and (NI < NameIdx.Count) and (NameIdx.KeyAt(NI) = Key) do
+            BI := NameIdx.ValueAt(NI);
+            Inc(NI);
+            for MI := 0 to High(Blocks[BI].Members) do
             begin
-              BI := NameIdx.ValueAt(NI);
-              Inc(NI);
-              for MI := 0 to High(Blocks[BI].Members) do
+              if Blocks[BI].Members[MI].IsFloatingComment then
+                Continue;
+              if not SameIdent(Blocks[BI].Members[MI].SortName, Word2) then
+                Continue;
+              if (Blocks[BI].Members[MI].SortName <> Word2)
+                and (Copy(Trim(Blocks[BI].Members[MI].RawText), 1, Length('// [PasMemberSort]'))
+                  <> '// [PasMemberSort]') then
               begin
-                if Blocks[BI].Members[MI].IsFloatingComment then
-                  Continue;
-                if not SameIdent(Blocks[BI].Members[MI].SortName, Word2) then
-                  Continue;
-                if (Blocks[BI].Members[MI].SortName <> Word2)
-                  and (Copy(Trim(Blocks[BI].Members[MI].RawText), 1, Length('// [PasMemberSort]'))
-                    <> '// [PasMemberSort]') then
+                Note := '// [PasMemberSort] Note: the implementation spells this '''
+                  + Word2 + ''' -- declared here as ''' + Blocks[BI].Members[MI].SortName + '''.';
+                if BlockAlreadyHasNote(Blocks[BI], Note) then
+                  { already there from an earlier run }
+                else if Blocks[BI].Members[MI].HasCaseMismatch then
                 begin
-                  Note := '// [PasMemberSort] Note: the implementation spells this '''
-                    + Word2 + ''' -- declared here as ''' + Blocks[BI].Members[MI].SortName + '''.';
-                  if BlockAlreadyHasNote(Blocks[BI], Note) then
-                    { already there from an earlier run }
-                  else if Blocks[BI].Members[MI].HasCaseMismatch then
-                  begin
-                    if System.Pos(Note, Blocks[BI].Members[MI].CaseMismatchNote) = 0 then
-                      Blocks[BI].Members[MI].CaseMismatchNote :=
-                        Blocks[BI].Members[MI].CaseMismatchNote + ' ' + Note;
-                  end
-                  else
-                  begin
-                    Blocks[BI].Members[MI].HasCaseMismatch := True;
-                    Blocks[BI].Members[MI].CaseMismatchNote := Note;
-                  end;
+                  if System.Pos(Note, Blocks[BI].Members[MI].CaseMismatchNote) = 0 then
+                    Blocks[BI].Members[MI].CaseMismatchNote :=
+                      Blocks[BI].Members[MI].CaseMismatchNote + ' ' + Note;
+                end
+                else
+                begin
+                  Blocks[BI].Members[MI].HasCaseMismatch := True;
+                  Blocks[BI].Members[MI].CaseMismatchNote := Note;
                 end;
-                Matched := True;
-                Break;
               end;
-              if Matched then
-                Break;
+              Matched := True;
+              Break;
             end;
-            Pos := P2;
-            Continue;
+            if Matched then
+              Break;
           end;
+          Pos := P2;
+          Continue;
         end;
-      end
-      else if IsIdentChar(Mask[Pos]) then
-      begin
-        while (Pos <= Len) and IsIdentChar(Mask[Pos]) do
-          Inc(Pos);
-      end
-      else
+      end;
+    end
+    else if IsIdentChar(Mask[Pos]) then
+    begin
+      while (Pos <= Len) and IsIdentChar(Mask[Pos]) do
         Inc(Pos);
-    end;
-  finally
-    NameIdx.Free;
+    end
+    else
+      Inc(Pos);
   end;
 end;
 
@@ -2031,46 +2031,43 @@ end;
 function CollectReferencedNames(const Mask: UnicodeString; AFrom, ATo: Integer): UnicodeString;
 var
   List: TStringList;
+  ListOwner: specialize TOwned<TStringList>;
   P: Integer = 0;
   W: UnicodeString = '';
   SB: TUnicodeStringBuilder;
+  SBOwner: specialize TOwned<TUnicodeStringBuilder>;
   I: Integer = 0;
 begin
-  List := TStringList.Create;
-  SB := TUnicodeStringBuilder.Create;
-  try
-    List.Sorted := True;
-    List.Duplicates := dupIgnore;
-    List.CaseSensitive := True;
-    P := AFrom;
-    while P <= ATo do
+  List := ListOwner.Own(TStringList.Create);
+  SB := SBOwner.Own(TUnicodeStringBuilder.Create);
+  List.Sorted := True;
+  List.Duplicates := dupIgnore;
+  List.CaseSensitive := True;
+  P := AFrom;
+  while P <= ATo do
+  begin
+    if IsIdentStartCharPublic(Mask[P]) then
     begin
-      if IsIdentStartCharPublic(Mask[P]) then
-      begin
-        W := ReadIdent(Mask, P);
-        List.Add(string(AsciiUpper(W)));
-      end
-      else if IsDigitChar(Mask[P]) or (Mask[P] = '$') or (Mask[P] = '#') or (Mask[P] = '%')
-        or (Mask[P] = '&') then
-      begin
-        Inc(P);
-        while (P <= ATo) and IsIdentChar(Mask[P]) do
-          Inc(P);
-      end
-      else
-        Inc(P);
-    end;
-    SB.Append(',');
-    for I := 0 to List.Count - 1 do
+      W := ReadIdent(Mask, P);
+      List.Add(string(AsciiUpper(W)));
+    end
+    else if IsDigitChar(Mask[P]) or (Mask[P] = '$') or (Mask[P] = '#') or (Mask[P] = '%')
+      or (Mask[P] = '&') then
     begin
-      SB.Append(UnicodeString(List[I]));
-      SB.Append(',');
-    end;
-    Result := UnicodeString(SB.ToString);
-  finally
-    SB.Free;
-    List.Free;
+      Inc(P);
+      while (P <= ATo) and IsIdentChar(Mask[P]) do
+        Inc(P);
+    end
+    else
+      Inc(P);
   end;
+  SB.Append(',');
+  for I := 0 to List.Count - 1 do
+  begin
+    SB.Append(UnicodeString(List[I]));
+    SB.Append(',');
+  end;
+  Result := UnicodeString(SB.ToString);
 end;
 
 { A comment's text without its delimiters (curly braces, "(* *)" or
@@ -3514,7 +3511,9 @@ var
   Info: TRoutineHeadInfo;
   ItemCount: Integer = 0;
   IntfNames: TStringList;
+  IntfNamesOwner: specialize TOwned<TStringList>;
   FreeNameCounts: TStringList;
+  FreeNameCountsOwner: specialize TOwned<TStringList>;
   Idx: Integer = 0;
   U: UnicodeString = '';
   Item: TImplItem;
@@ -3860,39 +3859,34 @@ begin
   { A free routine whose name the interface section already declares
     (and which is its only implementation-section definition) makes
     nothing new visible by where its body sits. }
-  IntfNames := CollectInterfaceRoutineNames(Ctx, SecStart);
-  FreeNameCounts := TStringList.Create;
-  try
-    FreeNameCounts.Sorted := True;
-    FreeNameCounts.CaseSensitive := True;
-    for K := 0 to High(APlan.Items) do
+  IntfNames := IntfNamesOwner.Own(CollectInterfaceRoutineNames(Ctx, SecStart));
+  FreeNameCounts := FreeNameCountsOwner.Own(TStringList.Create);
+  FreeNameCounts.Sorted := True;
+  FreeNameCounts.CaseSensitive := True;
+  for K := 0 to High(APlan.Items) do
+  begin
+    Item := APlan.Items[K];
+    if (Item.Kind = ikRoutine) and (Item.OwnerClass = '') then
     begin
-      Item := APlan.Items[K];
-      if (Item.Kind = ikRoutine) and (Item.OwnerClass = '') then
-      begin
-        U := AsciiUpper(Item.RoutineName);
-        Idx := FreeNameCounts.IndexOf(string(U));
-        if Idx < 0 then
-          FreeNameCounts.AddObject(string(U), TObject(PtrInt(1)))
-        else
-          FreeNameCounts.Objects[Idx] := TObject(PtrInt(FreeNameCounts.Objects[Idx]) + 1);
-      end;
+      U := AsciiUpper(Item.RoutineName);
+      Idx := FreeNameCounts.IndexOf(string(U));
+      if Idx < 0 then
+        FreeNameCounts.AddObject(string(U), TObject(PtrInt(1)))
+      else
+        FreeNameCounts.Objects[Idx] := TObject(PtrInt(FreeNameCounts.Objects[Idx]) + 1);
     end;
-    for K := 0 to High(APlan.Items) do
+  end;
+  for K := 0 to High(APlan.Items) do
+  begin
+    Item := APlan.Items[K];
+    if (Item.Kind = ikRoutine) and (Item.OwnerClass = '') and (Length(Item.DeclaredNames) = 1) then
     begin
-      Item := APlan.Items[K];
-      if (Item.Kind = ikRoutine) and (Item.OwnerClass = '') and (Length(Item.DeclaredNames) = 1) then
-      begin
-        U := AsciiUpper(Item.RoutineName);
-        Idx := FreeNameCounts.IndexOf(string(U));
-        if (IntfNames.IndexOf(string(U)) >= 0) and (Idx >= 0)
-          and (PtrInt(FreeNameCounts.Objects[Idx]) = 1) then
-          Item.DeclaredNames := Default(TStringArray);
-      end;
+      U := AsciiUpper(Item.RoutineName);
+      Idx := FreeNameCounts.IndexOf(string(U));
+      if (IntfNames.IndexOf(string(U)) >= 0) and (Idx >= 0)
+        and (PtrInt(FreeNameCounts.Objects[Idx]) = 1) then
+        Item.DeclaredNames := Default(TStringArray);
     end;
-  finally
-    FreeNameCounts.Free;
-    IntfNames.Free;
   end;
   Result := True;
 end;

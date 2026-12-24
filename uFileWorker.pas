@@ -141,10 +141,8 @@ type
 
 implementation
 
-{$IFDEF UNIX}
 uses
-  BaseUnix;
-{$ENDIF}
+  uSmart{$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 function BuildOutputFileName(const AInputFile, ASuffix: UnicodeString): UnicodeString;
 var
@@ -208,6 +206,7 @@ var
     the two lines differ; clear: take the old line ("-"). }
   TakeNew: array of Byte;
   SB: TUnicodeStringBuilder;
+  SBOwner: specialize TOwned<TUnicodeStringBuilder>;
 begin
   N := Length(AOldLines);
   M := Length(ANewLines);
@@ -224,84 +223,80 @@ begin
   end;
   RN := OldHi - Lo;
   RM := NewHi - Lo;
-  SB := TUnicodeStringBuilder.Create;
-  try
-    SB.Append('@@ ' + AFileLabel + ' @@' + sLineBreak);
-    if Int64(RN) * Int64(RM) > MaxDiffCells then
+  SB := SBOwner.Own(TUnicodeStringBuilder.Create);
+  SB.Append('@@ ' + AFileLabel + ' @@' + sLineBreak);
+  if Int64(RN) * Int64(RM) > MaxDiffCells then
+  begin
+    SB.Append('(diff not shown: the changed part spans ' + UnicodeString(IntToStr(RN))
+      + ' original and ' + UnicodeString(IntToStr(RM)) + ' sorted lines, lines '
+      + UnicodeString(IntToStr(Lo + 1)) + '-' + UnicodeString(IntToStr(OldHi))
+      + ' of the original -- too large to compare line by line; write the sorted '
+      + 'file (without --dry-run/--diff) and compare it with a diff tool)' + sLineBreak);
+    Result := UnicodeString(SB.ToString);
+    Exit;
+  end;
+  TakeNew := nil;
+  Cur := nil;
+  Next := nil;
+  if (RN > 0) and (RM > 0) then
+  begin
+    SetLength(TakeNew, (Int64(RN) * RM + 7) div 8);
+    SetLength(Cur, RM + 1);
+    SetLength(Next, RM + 1);
+    { Next is row I + 1 of the LCS lengths (all zero below the last
+      row), Cur is row I; column RM is always zero. }
+    for I := RN - 1 downto 0 do
     begin
-      SB.Append('(diff not shown: the changed part spans ' + UnicodeString(IntToStr(RN))
-        + ' original and ' + UnicodeString(IntToStr(RM)) + ' sorted lines, lines '
-        + UnicodeString(IntToStr(Lo + 1)) + '-' + UnicodeString(IntToStr(OldHi))
-        + ' of the original -- too large to compare line by line; write the sorted '
-        + 'file (without --dry-run/--diff) and compare it with a diff tool)' + sLineBreak);
-      Result := UnicodeString(SB.ToString);
-      Exit;
+      Cur[RM] := 0;
+      for J := RM - 1 downto 0 do
+        if AOldLines[Lo + I] = ANewLines[Lo + J] then
+          Cur[J] := Next[J + 1] + 1
+        else if Next[J] >= Cur[J + 1] then
+          Cur[J] := Next[J]
+        else
+        begin
+          Cur[J] := Cur[J + 1];
+          Cell := Int64(I) * RM + J;
+          TakeNew[Cell shr 3] := TakeNew[Cell shr 3] or (1 shl (Cell and 7));
+        end;
+      Tmp := Next;
+      Next := Cur;
+      Cur := Tmp;
     end;
-    TakeNew := nil;
-    Cur := nil;
-    Next := nil;
-    if (RN > 0) and (RM > 0) then
+  end;
+  I := 0;
+  J := 0;
+  while (I < RN) and (J < RM) do
+  begin
+    if AOldLines[Lo + I] = ANewLines[Lo + J] then
     begin
-      SetLength(TakeNew, (Int64(RN) * RM + 7) div 8);
-      SetLength(Cur, RM + 1);
-      SetLength(Next, RM + 1);
-      { Next is row I + 1 of the LCS lengths (all zero below the last
-        row), Cur is row I; column RM is always zero. }
-      for I := RN - 1 downto 0 do
-      begin
-        Cur[RM] := 0;
-        for J := RM - 1 downto 0 do
-          if AOldLines[Lo + I] = ANewLines[Lo + J] then
-            Cur[J] := Next[J + 1] + 1
-          else if Next[J] >= Cur[J + 1] then
-            Cur[J] := Next[J]
-          else
-          begin
-            Cur[J] := Cur[J + 1];
-            Cell := Int64(I) * RM + J;
-            TakeNew[Cell shr 3] := TakeNew[Cell shr 3] or (1 shl (Cell and 7));
-          end;
-        Tmp := Next;
-        Next := Cur;
-        Cur := Tmp;
-      end;
+      Inc(I);
+      Inc(J);
+      Continue;
     end;
-    I := 0;
-    J := 0;
-    while (I < RN) and (J < RM) do
-    begin
-      if AOldLines[Lo + I] = ANewLines[Lo + J] then
-      begin
-        Inc(I);
-        Inc(J);
-        Continue;
-      end;
-      Cell := Int64(I) * RM + J;
-      if (TakeNew[Cell shr 3] and (1 shl (Cell and 7))) = 0 then
-      begin
-        SB.Append('-' + AOldLines[Lo + I] + sLineBreak);
-        Inc(I);
-      end
-      else
-      begin
-        SB.Append('+' + ANewLines[Lo + J] + sLineBreak);
-        Inc(J);
-      end;
-    end;
-    while I < RN do
+    Cell := Int64(I) * RM + J;
+    if (TakeNew[Cell shr 3] and (1 shl (Cell and 7))) = 0 then
     begin
       SB.Append('-' + AOldLines[Lo + I] + sLineBreak);
       Inc(I);
-    end;
-    while J < RM do
+    end
+    else
     begin
       SB.Append('+' + ANewLines[Lo + J] + sLineBreak);
       Inc(J);
     end;
-    Result := UnicodeString(SB.ToString);
-  finally
-    SB.Free;
   end;
+  while I < RN do
+  begin
+    SB.Append('-' + AOldLines[Lo + I] + sLineBreak);
+    Inc(I);
+  end;
+  while J < RM do
+  begin
+    SB.Append('+' + ANewLines[Lo + J] + sLineBreak);
+    Inc(J);
+  end;
+  Result := UnicodeString(SB.ToString);
 end;
 
 { --in-place: writes AContent over AFileName without ever leaving it

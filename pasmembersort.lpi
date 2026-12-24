@@ -91,6 +91,9 @@
         <Filename Value="uPasMemberParser.pas"/>
       </Unit>
       <Unit>
+        <Filename Value="uSmart.pas"/>
+      </Unit>
+      <Unit>
         <Filename Value="uSortTypes.pas"/>
       </Unit>
       <Unit>

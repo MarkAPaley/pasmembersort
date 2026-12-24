@@ -830,6 +830,7 @@ pasmembersort.ico/.res   Program icon / compiled resource
 license.txt              Copyright and license notice
 Privacy_Policy.txt       Privacy policy (nothing is transmitted)
 uSortTypes.pas           Shared types
+uSmart.pas               Frees objects when they go out of scope
 uPasLexer.pas            Segment tokenizer (code/comment/string/directive)
 uPasMemberParser.pas     Finds type bodies and members; parses the
                          implementation section into items

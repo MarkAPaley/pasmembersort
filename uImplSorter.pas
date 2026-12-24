@@ -64,6 +64,9 @@ procedure PlanImplementation(APlan: TImplPlan; const ABlocks: TTypeBlockArray;
 
 implementation
 
+uses
+  uSmart;
+
 const
   { Sorts before every identifier character, so "Create" < "CreateNew". }
   USep: UnicodeString = #1;
@@ -139,6 +142,7 @@ var
   { Followers[D]: the routines that must follow D. }
   Followers: array of TIntArray;
   Declared: TNameIndex;
+  DeclaredOwner: specialize TOwned<TNameIndex>;
   Count: Integer = 0;
   C: Integer = 0;
   D: Integer = 0;
@@ -174,44 +178,40 @@ begin
     FirstSharedName(D, C) <> '' tests. Index every declared name once,
     then look up each name C references, instead of testing every pair
     on every step (cubic for a long run of free routines). }
-  Declared := TNameIndex.Create;
-  try
-    for D := 0 to N - 1 do
-      for K := 0 to High(APlan.Items[AIdx[D]].DeclaredNames) do
-        Declared.Add(AsciiUpper(APlan.Items[AIdx[D]].DeclaredNames[K]), D);
-    Declared.Build;
-    for C := 0 to N - 1 do
+  Declared := DeclaredOwner.Own(TNameIndex.Create);
+  for D := 0 to N - 1 do
+    for K := 0 to High(APlan.Items[AIdx[D]].DeclaredNames) do
+      Declared.Add(AsciiUpper(APlan.Items[AIdx[D]].DeclaredNames[K]), D);
+  Declared.Build;
+  for C := 0 to N - 1 do
+  begin
+    Refs := APlan.Items[AIdx[C]].RefNames;
+    { RefNames is ",NAME1,NAME2,": walk its names. }
+    P := 2;
+    while P <= Length(Refs) do
     begin
-      Refs := APlan.Items[AIdx[C]].RefNames;
-      { RefNames is ",NAME1,NAME2,": walk its names. }
-      P := 2;
-      while P <= Length(Refs) do
+      Q := P;
+      while (Q <= Length(Refs)) and (Refs[Q] <> ',') do
+        Inc(Q);
+      if Q > P then
       begin
-        Q := P;
-        while (Q <= Length(Refs)) and (Refs[Q] <> ',') do
-          Inc(Q);
-        if Q > P then
+        Name := Copy(Refs, P, Q - P);
+        NI := Declared.FindFirst(Name);
+        while (NI >= 0) and (NI < Declared.Count) and (Declared.KeyAt(NI) = Name) do
         begin
-          Name := Copy(Refs, P, Q - P);
-          NI := Declared.FindFirst(Name);
-          while (NI >= 0) and (NI < Declared.Count) and (Declared.KeyAt(NI) = Name) do
+          D := Declared.ValueAt(NI);
+          Inc(NI);
+          if (D < C) and (Seen[D] <> C) then
           begin
-            D := Declared.ValueAt(NI);
-            Inc(NI);
-            if (D < C) and (Seen[D] <> C) then
-            begin
-              Seen[D] := C;
-              Inc(Pending[C]);
-              SetLength(Followers[D], Length(Followers[D]) + 1);
-              Followers[D][High(Followers[D])] := C;
-            end;
+            Seen[D] := C;
+            Inc(Pending[C]);
+            SetLength(Followers[D], Length(Followers[D]) + 1);
+            Followers[D][High(Followers[D])] := C;
           end;
         end;
-        P := Q + 1;
       end;
+      P := Q + 1;
     end;
-  finally
-    Declared.Free;
   end;
   for Count := 0 to N - 1 do
   begin
@@ -464,8 +464,10 @@ var
   ClassList: TClassInfoArray;
   { UpperName -> index into ClassList. }
   ClassNames: TNameIndex;
+  ClassNamesOwner: specialize TOwned<TNameIndex>;
   { Upper-cased type name -> index into ABlocks. }
   BlockNames: TNameIndex;
+  BlockNamesOwner: specialize TOwned<TNameIndex>;
   { Per item: its class's index in ClassList (-1 for a non-method). }
   ItemClass: TIntArray;
   I: Integer = 0;
@@ -480,39 +482,36 @@ var
     U: UnicodeString = '';
     N: Integer = 0;
     Seen: TNameIndex;
+    SeenOwner: specialize TOwned<TNameIndex>;
   begin
     for K := 0 to High(ABlocks) do
       BlockNames.Add(AsciiUpper(ABlocks[K].TypeName), K);
     BlockNames.Build;
     { First pass: one entry per class, in order of first appearance. }
-    Seen := TNameIndex.Create;
-    try
-      for K := 0 to High(APlan.Items) do
-        if APlan.Items[K].IsMethod then
-          Seen.Add(AsciiUpper(APlan.Items[K].OwnerClass), K);
-      Seen.Build;
-      for K := 0 to High(APlan.Items) do
-        if APlan.Items[K].IsMethod then
-        begin
-          U := AsciiUpper(APlan.Items[K].OwnerClass);
-          { Only the class's first method registers it. }
-          if Seen.FirstValue(U, -1) <> K then
-            Continue;
-          N := Length(ClassList);
-          SetLength(ClassList, N + 1);
-          ClassList[N].UpperName := U;
-          ClassList[N].DisplayName := APlan.Items[K].OwnerClass;
-          ClassList[N].FirstItem := K;
-          ClassList[N].Rank := ComputeClassRank(BlockNames, APlan.Items[K].OwnerClass, K,
-            AOptions.ImplClassOrder);
-          ClassList[N].ZoneCount := 0;
-          ClassList[N].LastZone := -1;
-          ClassList[N].FirstSplitReason := '';
-          ClassNames.Add(U, N);
-        end;
-    finally
-      Seen.Free;
-    end;
+    Seen := SeenOwner.Own(TNameIndex.Create);
+    for K := 0 to High(APlan.Items) do
+      if APlan.Items[K].IsMethod then
+        Seen.Add(AsciiUpper(APlan.Items[K].OwnerClass), K);
+    Seen.Build;
+    for K := 0 to High(APlan.Items) do
+      if APlan.Items[K].IsMethod then
+      begin
+        U := AsciiUpper(APlan.Items[K].OwnerClass);
+        { Only the class's first method registers it. }
+        if Seen.FirstValue(U, -1) <> K then
+          Continue;
+        N := Length(ClassList);
+        SetLength(ClassList, N + 1);
+        ClassList[N].UpperName := U;
+        ClassList[N].DisplayName := APlan.Items[K].OwnerClass;
+        ClassList[N].FirstItem := K;
+        ClassList[N].Rank := ComputeClassRank(BlockNames, APlan.Items[K].OwnerClass, K,
+          AOptions.ImplClassOrder);
+        ClassList[N].ZoneCount := 0;
+        ClassList[N].LastZone := -1;
+        ClassList[N].FirstSplitReason := '';
+        ClassNames.Add(U, N);
+      end;
     ClassNames.Build;
     ItemClass := Default(TIntArray);
     SetLength(ItemClass, Length(APlan.Items));
@@ -842,9 +841,8 @@ var
 
 begin
   ClassList := Default(TClassInfoArray);
-  ClassNames := TNameIndex.Create;
-  BlockNames := TNameIndex.Create;
-  try
+  ClassNames := ClassNamesOwner.Own(TNameIndex.Create);
+  BlockNames := BlockNamesOwner.Own(TNameIndex.Create);
   RegisterClasses;
   ZoneStart := 0;
   ZoneNo := 0;
@@ -864,10 +862,6 @@ begin
         + UnicodeString(IntToStr(ClassList[CI].ZoneCount))
         + ' separate stretches (divided by, e.g., ' + ClassList[CI].FirstSplitReason
         + '); each stretch was gathered and sorted on its own.');
-  finally
-    BlockNames.Free;
-    ClassNames.Free;
-  end;
 end;
 
 procedure PlanImplementation(APlan: TImplPlan; const ABlocks: TTypeBlockArray;

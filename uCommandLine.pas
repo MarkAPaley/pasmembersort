@@ -148,7 +148,7 @@ procedure PrintVersion;
 implementation
 
 uses
-  uLicense, fileinfo
+  uLicense, uSmart, fileinfo
   {$IFDEF WINDOWS}, Windows, winpeimagereader{$ENDIF}
   {$IFDEF UNIX}, BaseUnix, TermIO{$ENDIF}
   {$IFDEF LINUX}, elfreader{$ENDIF}
@@ -172,21 +172,18 @@ var
 function AppVersion: string;
 var
   Info: TFileVersionInfo;
+  InfoOwner: specialize TOwned<TFileVersionInfo>;
 begin
   if CachedVersion <> '' then
     Exit(CachedVersion);
   Result := '';
-  Info := TFileVersionInfo.Create(nil);
+  Info := InfoOwner.Own(TFileVersionInfo.Create(nil));
   try
-    try
-      Info.ReadFileInfo;
-      Result := Trim(Info.VersionStrings.Values['FileVersion']);
-    except
-      on E: Exception do
-        Result := '';
-    end;
-  finally
-    Info.Free;
+    Info.ReadFileInfo;
+    Result := Trim(Info.VersionStrings.Values['FileVersion']);
+  except
+    on E: Exception do
+      Result := '';
   end;
   if Result = '' then
     Result := 'unknown';
@@ -754,6 +751,7 @@ var
   I: Integer = 0;
   Quote: Boolean = False;
   SB: TUnicodeStringBuilder;
+  SBOwner: specialize TOwned<TUnicodeStringBuilder>;
 begin
   Quote := AArg = '';
   for I := 1 to Length(AArg) do
@@ -767,20 +765,16 @@ begin
     Result := AArg;
     Exit;
   end;
-  SB := TUnicodeStringBuilder.Create;
-  try
-    SB.Append('"');
-    for I := 1 to Length(AArg) do
-    begin
-      if AArg[I] = '"' then
-        SB.Append('\');
-      SB.Append(AArg[I]);
-    end;
-    SB.Append('"');
-    Result := UnicodeString(SB.ToString);
-  finally
-    SB.Free;
+  SB := SBOwner.Own(TUnicodeStringBuilder.Create);
+  SB.Append('"');
+  for I := 1 to Length(AArg) do
+  begin
+    if AArg[I] = '"' then
+      SB.Append('\');
+    SB.Append(AArg[I]);
   end;
+  SB.Append('"');
+  Result := UnicodeString(SB.ToString);
 end;
 
 { The command line this program was started with, as received (after
@@ -790,34 +784,31 @@ end;
 function EchoedCommandLine: UnicodeString;
 var
   SB: TUnicodeStringBuilder;
+  SBOwner: specialize TOwned<TUnicodeStringBuilder>;
   I: Integer = 0;
   Arg: UnicodeString = '';
   Shown: UnicodeString = '';
   Omitted: Integer = 0;
 begin
-  SB := TUnicodeStringBuilder.Create;
-  try
-    SB.Append(QuoteArgForDisplay(UnicodeString(ParamStr(0))));
-    Omitted := 0;
-    for I := 1 to ParamCount do
+  SB := SBOwner.Own(TUnicodeStringBuilder.Create);
+  SB.Append(QuoteArgForDisplay(UnicodeString(ParamStr(0))));
+  Omitted := 0;
+  for I := 1 to ParamCount do
+  begin
+    Arg := UnicodeString(ParamStr(I));
+    Shown := QuoteArgForDisplay(Arg);
+    if (Copy(Arg, 1, 1) <> '-')
+      and ((Omitted > 0) or (SB.Length + 1 + Length(Shown) > MaxEchoedCommandLength)) then
     begin
-      Arg := UnicodeString(ParamStr(I));
-      Shown := QuoteArgForDisplay(Arg);
-      if (Copy(Arg, 1, 1) <> '-')
-        and ((Omitted > 0) or (SB.Length + 1 + Length(Shown) > MaxEchoedCommandLength)) then
-      begin
-        Inc(Omitted);
-        Continue;
-      end;
-      SB.Append(' ');
-      SB.Append(Shown);
+      Inc(Omitted);
+      Continue;
     end;
-    if Omitted > 0 then
-      SB.Append(' ... (+' + UnicodeString(IntToStr(Omitted)) + ' more file arguments)');
-    Result := UnicodeString(SB.ToString);
-  finally
-    SB.Free;
+    SB.Append(' ');
+    SB.Append(Shown);
   end;
+  if Omitted > 0 then
+    SB.Append(' ... (+' + UnicodeString(IntToStr(Omitted)) + ' more file arguments)');
+  Result := UnicodeString(SB.ToString);
 end;
 
 { The current local time with its offset from UTC:

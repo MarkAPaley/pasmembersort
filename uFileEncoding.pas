@@ -67,6 +67,9 @@ procedure WriteSourceFile(const AFileName: UnicodeString; const AContent: Unicod
 
 implementation
 
+uses
+  uSmart;
+
 { One character per byte, U+0000..U+00FF: the exact inverse of
   EncodeLegacy8Bit, whatever code page the bytes were meant in. }
 function DecodeLegacy8Bit(const ABytes: TBytes): UnicodeString;
@@ -404,6 +407,7 @@ function ReadSourceFile(const AFileName: UnicodeString;
   out AInfo: TFileEncodingInfo): UnicodeString;
 var
   Stream: TFileStream;
+  StreamOwner: specialize TOwned<TFileStream>;
   RawBytes: TBytes;
   PrefixLen: Integer = 0;
   BodyBytes: TBytes;
@@ -411,14 +415,13 @@ var
 begin
   AInfo := DefaultEncodingInfo;
   RawBytes := nil;
-  Stream := TFileStream.Create(string(UTF8Encode(AFileName)), fmOpenRead or fmShareDenyWrite);
-  try
-    SetLength(RawBytes, Stream.Size);
-    if Stream.Size > 0 then
-      Stream.ReadBuffer(RawBytes[0], Stream.Size);
-  finally
-    Stream.Free;
-  end;
+  Stream := StreamOwner.Own(TFileStream.Create(string(UTF8Encode(AFileName)),
+    fmOpenRead or fmShareDenyWrite));
+  SetLength(RawBytes, Stream.Size);
+  if Stream.Size > 0 then
+    Stream.ReadBuffer(RawBytes[0], Stream.Size);
+  { Closed before the decoding below, which can take a while. }
+  StreamOwner.FreeInstance;
 
   AInfo.Bom := DetectBom(RawBytes, PrefixLen);
   BodyBytes := Copy(RawBytes, PrefixLen, Length(RawBytes) - PrefixLen);
@@ -455,6 +458,7 @@ procedure WriteSourceFile(const AFileName: UnicodeString; const AContent: Unicod
   const AInfo: TFileEncodingInfo);
 var
   Stream: TFileStream;
+  StreamOwner: specialize TOwned<TFileStream>;
   OutText: UnicodeString = '';
   BodyBytes: TBytes;
   BomBytes: TBytes;
@@ -505,15 +509,11 @@ begin
       BodyBytes := EncodeUtf8(OutText);
   end;
 
-  Stream := TFileStream.Create(string(UTF8Encode(AFileName)), fmCreate);
-  try
-    if Length(BomBytes) > 0 then
-      Stream.WriteBuffer(BomBytes[0], Length(BomBytes));
-    if Length(BodyBytes) > 0 then
-      Stream.WriteBuffer(BodyBytes[0], Length(BodyBytes));
-  finally
-    Stream.Free;
-  end;
+  Stream := StreamOwner.Own(TFileStream.Create(string(UTF8Encode(AFileName)), fmCreate));
+  if Length(BomBytes) > 0 then
+    Stream.WriteBuffer(BomBytes[0], Length(BomBytes));
+  if Length(BodyBytes) > 0 then
+    Stream.WriteBuffer(BodyBytes[0], Length(BodyBytes));
 end;
 
 end.
