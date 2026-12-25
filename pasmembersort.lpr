@@ -105,7 +105,7 @@ begin
     WriteLn(UTF8Encode(string(AJob.InputFile) + ' -> FAILED'));
     Inc(TotalFailed);
   end;
-  PrintLog(AJob.InputFile, AJob.Log);
+  PrintLog(AJob.Log);
   { Redirected to a file or a pipe, standard output is block-buffered:
     without this, a run that is stopped (or seems stuck) leaves a log
     that ends partway through an earlier file's report, pointing at the

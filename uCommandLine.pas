@@ -117,7 +117,7 @@ function IsInfoRequest: Boolean;
 function JobCountsText(ASorted, ASkipped, AImplRuns, AGathered: Integer; ADryRun: Boolean): string;
 
 { Prints one file's processing log, one prefixed line per entry. }
-procedure PrintLog(const AFileName: UnicodeString; const ALog: TProcessLogArray);
+procedure PrintLog(const ALog: TProcessLogArray);
 
 { Prints the closing line of a run: when it finished and how long it
   took since PrintRunHeader. }
@@ -667,7 +667,7 @@ begin
   SetLength(AInputFiles, N);
 end;
 
-procedure PrintLog(const AFileName: UnicodeString; const ALog: TProcessLogArray);
+procedure PrintLog(const ALog: TProcessLogArray);
 var
   I: Integer = 0;
   Prefix: string = '';
