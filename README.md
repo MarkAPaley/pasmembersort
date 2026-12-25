@@ -814,13 +814,24 @@ that type) and reported in the run summary:
 
 ## Future ideas (not in this version)
 
-- **Sorting `var`/`const`/`resourcestring` blocks.** Workable with each
+- **Sorting `var`/`const` blocks.** Workable with each
   `{$IFDEF}` block treated as a barrier (so nothing crosses a
   conditional) and a dependency-aware sort for constants
   (`const B = A * 2;` must stay after `A`).
 - **`--suggest-regions`**: *report* suggested `{$REGION}` groupings for
   a large, unstructured implementation section, without writing them --
   keeping this tool a re-organizer rather than a re-writer.
+
+## Ideas considered and rejected
+
+- **Sorting `resourcestring` sections.** Technically workable, but there
+  is no order most people would agree on. Few projects keep these
+  sections alphabetical: of the 241 sections with five or more strings
+  in the FPC and Lazarus sources, 1 was fully sorted and 7 nearly so.
+  Many are grouped by unit, dialog or feature instead. A plain
+  alphabetical sort would break up those groups. Sorting only within
+  them means guessing where each group ends, and whether a comment is a
+  heading, a subheading or a note on the string below it.
 
 ## Project layout
 
