@@ -70,8 +70,9 @@
 # *.lpr) in place, so each release is built from -- and committed as --
 # sorted code. The sorting is done by an installed pasmembersort ($PASMEMBERSORT,
 # else the PATH, else ~/.local/bin), not the one about to be built from
-# these sources. Add --nosort to skip it; if none is found, a warning
-# says so and the build goes on unsorted.
+# these sources. It also formats them with the Jedi Code Formatter (jcf),
+# see JCF_SETTINGS below. Add --nosort to skip both; if no pasmembersort
+# is found, a warning says so and the build goes on without.
 #
 # --publish runs on its own, after the release files are committed to
 # src/releases and pushed. Through the GitLab API it tags the pushed
@@ -97,6 +98,12 @@ if [[ ! -d AppDir && ! -d src && -d ../AppDir && -d ../src ]]; then
 fi
 
 # ---- Settings ----------------------------------------------------------------
+
+# The Jedi Code Formatter settings the sources are formatted with after
+# sorting: one file for all the projects, kept in filey's repository.
+# JCF_SETTINGS names another. Without it (or without the jcf program)
+# pasmembersort only sorts, and says so.
+JCF_SETTINGS="${JCF_SETTINGS:-$PWD/../filey/main/src/jcfsettings.jcf}"
 
 APP_NAME="pasmembersort"
 # Reverse-DNS id: names the desktop file and the AppStream component.
@@ -285,14 +292,16 @@ Usage (from the folder that holds src and AppDir):
                                   create GitLab release VERSION from the files
                                   committed and pushed in src/releases
   bash src/bundleme.sh --help     show this help
-Add --nosort to build without first sorting the sources with pasmembersort.
+Add --nosort to build without first sorting and formatting the sources with
+pasmembersort.
 Add --dry-run to check everything and show what would be done, changing
 nothing (with --publish it only reads from GitLab).
 
 VERSION must have four parts and end in .0 (a Microsoft Store rule), and
 must not be lower than the last MSIX version built.
 Environment: LAZBUILD (lazbuild to use), LAZARUS_PCP (its config folder),
-PASMEMBERSORT (the pasmembersort that sorts the sources), GITLAB_TOKEN or GITLAB_TOKEN_FILE (default token.txt) for --publish,
+PASMEMBERSORT (the pasmembersort that sorts the sources), JCF_SETTINGS (the JCF
+settings file they are formatted with; default: filey's jcfsettings.jcf), GITLAB_TOKEN or GITLAB_TOKEN_FILE (default token.txt) for --publish,
 WINE, WINEPREFIX (default ~/.wine) and ISCC (ISCC.exe) for the Windows installer.
 EOF
 }
@@ -906,7 +915,7 @@ if (( BUILD )); then
         SORTER="${PASMEMBERSORT:-$(command -v pasmembersort || true)}"
         [[ -z "$SORTER" && -x "$HOME/.local/bin/pasmembersort" ]] && SORTER="$HOME/.local/bin/pasmembersort"
         if [[ -z "$SORTER" || ! -x "$SORTER" ]]; then
-            warn "pasmembersort not found (set PASMEMBERSORT): building the sources unsorted."
+            warn "pasmembersort not found (set PASMEMBERSORT): building the sources unsorted and unformatted."
             SORTER=""
         fi
     fi
@@ -918,8 +927,9 @@ if (( BUILD )); then
     if (( DRY )); then
         echo "Dry run -- nothing changed. Without --dry-run this would:"
         if [[ -n "$SORTER" ]]; then
-            echo "  * sort the sources in place with $SORTER; it reports:"
-            "$SORTER" --dry-run "${SORT_FILES[@]}" 2>&1 | grep -E 'would sort|^Done' | sed 's/^/      /' || true
+            echo "  * sort and format the sources in place with $SORTER; it reports:"
+            "$SORTER" --dry-run "--jcf-settings=$JCF_SETTINGS" "${SORT_FILES[@]}" 2>&1 \
+                | grep -E 'would sort|Not formatted|^Note: |^Done' | sed 's/^/      /' || true
         fi
         echo "  * set version $BUILD_VERSION in $PROJECT (automatic build numbers off)"
         echo "  * build the Linux and Windows modes with $LAZBUILD${LAZARUS_PCP:+ --pcp=$LAZARUS_PCP}"
@@ -937,8 +947,9 @@ if (( BUILD )); then
     fi
 
     if [[ -n "$SORTER" ]]; then
-        echo "===== Sorting the sources with $SORTER ====="
-        "$SORTER" --in-place "${SORT_FILES[@]}" || die "pasmembersort failed on the sources."
+        echo "===== Sorting and formatting the sources with $SORTER ====="
+        "$SORTER" --in-place "--jcf-settings=$JCF_SETTINGS" "${SORT_FILES[@]}" \
+            || die "pasmembersort failed on the sources."
         echo
     fi
 

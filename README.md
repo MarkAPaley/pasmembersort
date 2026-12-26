@@ -199,7 +199,8 @@ bash src/bundleme.sh --publish 1.0.11.0          # create the GitLab release
 - **Build and package** (the default): first sorts pasmembersort's own
   sources in place with the installed `pasmembersort` (`PASMEMBERSORT`,
   else the `PATH`, else `~/.local/bin`), so each release is built from
-  sorted code; `--nosort` skips that. Then it writes the version into
+  sorted code, and formats them with JCF, using the settings file in
+  `JCF_SETTINGS`; `--nosort` skips both. Then it writes the version into
   `pasmembersort.lpi` (automatic build numbers off), builds the Linux
   and Windows modes with `lazbuild`, and checks that both executables
   report that version. It then makes the AppImage and its `.zsync`, the
