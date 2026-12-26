@@ -78,16 +78,16 @@ version 1809 or newer, x86-64.
 
 ### Direct downloads
 
-The current release, **1.0.10.0**, is in the [`releases/`](releases/)
+The current release, **1.0.11.0**, is in the [`releases/`](releases/)
 folder:
 
 | File                                           | For                                      |
 | ---------------------------------------------- | ---------------------------------------- |
-| `pasmembersort-1.0.10.0-setup-win64.exe`       | Windows x86-64, installer                |
-| `pasmembersort-1.0.10.0-win64.zip`             | Windows x86-64, just the program         |
-| `pasmembersort-1.0.10.0-x86_64.AppImage`       | Linux x86-64                             |
-| `pasmembersort-1.0.10.0-x86_64.AppImage.zsync` | Update data for the AppImage (see below) |
-| `pasmembersort-1.0.10.0-SHA256SUMS.txt`        | SHA-256 checksums of the downloads       |
+| `pasmembersort-1.0.11.0-setup-win64.exe`       | Windows x86-64, installer                |
+| `pasmembersort-1.0.11.0-win64.zip`             | Windows x86-64, just the program         |
+| `pasmembersort-1.0.11.0-x86_64.AppImage`       | Linux x86-64                             |
+| `pasmembersort-1.0.11.0-x86_64.AppImage.zsync` | Update data for the AppImage (see below) |
+| `pasmembersort-1.0.11.0-SHA256SUMS.txt`        | SHA-256 checksums of the downloads       |
 
 **Windows:** run the installer. It puts `pasmembersort.exe` in its own
 folder and adds that folder to your `PATH`, so `pasmembersort` works
@@ -105,8 +105,8 @@ executable and, to run it as plain `pasmembersort`, put it on your
 `PATH` under that name:
 
 ```
-chmod +x pasmembersort-1.0.10.0-x86_64.AppImage
-mv pasmembersort-1.0.10.0-x86_64.AppImage ~/.local/bin/pasmembersort
+chmod +x pasmembersort-1.0.11.0-x86_64.AppImage
+mv pasmembersort-1.0.11.0-x86_64.AppImage ~/.local/bin/pasmembersort
 ```
 
 It has been run on Arch, Fedora, Manjaro, openSUSE Leap and Zorin OS
@@ -125,10 +125,10 @@ arrived intact and is the one released here. On Linux, in the folder
 holding the downloads:
 
 ```
-sha256sum -c pasmembersort-1.0.10.0-SHA256SUMS.txt --ignore-missing
+sha256sum -c pasmembersort-1.0.11.0-SHA256SUMS.txt --ignore-missing
 ```
 
-On Windows, `certutil -hashfile pasmembersort-1.0.10.0-win64.zip SHA256`
+On Windows, `certutil -hashfile pasmembersort-1.0.11.0-win64.zip SHA256`
 prints the checksum to compare with the one in the file.
 
 ## Building
@@ -190,10 +190,10 @@ the folder that holds `src` (this repository) and `AppDir` (the
 AppImage's folder tree); it works there wherever it is started from.
 
 ```
-bash src/bundleme.sh 1.0.10.0                    # build and package
+bash src/bundleme.sh 1.0.11.0                    # build and package
 git -C src add -A releases pasmembersort.lpi pasmembersort.res README.md '*.pas' '*.lpr'
-git -C src commit -m "Version 1.0.10.0"        # then push
-bash src/bundleme.sh --publish 1.0.10.0          # create the GitLab release
+git -C src commit -m "Version 1.0.11.0"        # then push
+bash src/bundleme.sh --publish 1.0.11.0          # create the GitLab release
 ```
 
 - **Build and package** (the default): first sorts pasmembersort's own
