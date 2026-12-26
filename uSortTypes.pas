@@ -230,6 +230,14 @@ type
     { --in-place: write the result back over the input file itself
       (only when it actually changes) instead of to a suffixed copy. }
     InPlace: Boolean;
+    { --jcf: format each sorted result with the Jedi Code Formatter. }
+    Jcf: Boolean;
+    { The JCF program and its settings file; full paths once
+      uJcfFormatter.CheckJcf has run, which also sets
+      JcfKnowsIncludePaths (whether this JCF has the -ipaths option). }
+    JcfProgram: UnicodeString;
+    JcfSettings: UnicodeString;
+    JcfKnowsIncludePaths: Boolean;
   end;
 
   TProcessLogKind = (lkInfo, lkWarning, lkError);
@@ -525,6 +533,10 @@ begin
   Result.SyncImpl := False;
   Result.ImplClassOrder := icoInterface;
   Result.InPlace := False;
+  Result.Jcf := False;
+  Result.JcfProgram := '';
+  Result.JcfSettings := '';
+  Result.JcfKnowsIncludePaths := False;
 end;
 
 function VisibilityKeyword(const AVisibility: TVisibilityKind): UnicodeString;

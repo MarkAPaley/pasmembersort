@@ -19,6 +19,13 @@
                          itself (only when it changes), instead of to
                          a suffixed copy. Cannot be combined with
                          --suffix.
+    --jcf                After sorting, format each file with the Jedi
+                         Code Formatter's command-line program, jcf.
+    --jcf-settings=FILE  The JCF settings file to use (turns on --jcf).
+                         Default: jcfsettings.cfg in the current
+                         directory, as for jcf itself.
+    --jcf-program=FILE   The jcf program (turns on --jcf). Default: jcf
+                         on the PATH.
     --threads=N          Maximum number of files to sort in parallel.
                          Default: 4
     --dry-run            Parse and sort as usual but do not write any
@@ -539,134 +546,6 @@ begin
   end;
 end;
 
-function ParseOptions(out AInputFiles: TStringArray): TSortOptions;
-var
-  I: Integer = 0;
-  Arg: UnicodeString = '';
-  N: Integer = 0;
-  RawArgs: TStringArray;
-  RawN: Integer = 0;
-  Recursive: Boolean = False;
-  SuffixGiven: Boolean = False;
-  ImplClassOrderGiven: Boolean = False;
-begin
-  Result := DefaultSortOptions;
-  AInputFiles := Default(TStringArray);
-  RawArgs := Default(TStringArray);
-  RawN := 0;
-  for I := 1 to ParamCount do
-  begin
-    Arg := UnicodeString(ParamStr(I));
-    if IsHelpArg(Arg) then
-    begin
-      { Help wins over everything else on the line: print it and stop,
-        without touching any file. }
-      PrintUsage;
-      Halt(0);
-    end
-    else if Arg = '--version' then
-    begin
-      PrintVersion;
-      Halt(0);
-    end
-    else if Arg = '--license' then
-    begin
-      PrintLicense;
-      Halt(0);
-    end
-    else if (Arg = '--recursive') or (Arg = '-r') then
-      Recursive := True
-    else if Arg = '--flatten-regions' then
-      Result.FlattenRegions := True
-    else if Arg = '--dry-run' then
-      Result.DryRun := True
-    else if Arg = '--diff' then
-      Result.ShowDiff := True
-    else if Arg = '--sync-impl' then
-      Result.SyncImpl := True
-    else if Arg = '--sort-record-fields' then
-      Result.SortRecordFields := True
-    else if Arg = '--impl-class-order=interface' then
-    begin
-      Result.ImplClassOrder := icoInterface;
-      ImplClassOrderGiven := True;
-    end
-    else if Arg = '--impl-class-order=appearance' then
-    begin
-      Result.ImplClassOrder := icoAppearance;
-      ImplClassOrderGiven := True;
-    end
-    else if Arg = '--in-place' then
-      Result.InPlace := True
-    else if Copy(Arg, 1, 9) = '--suffix=' then
-    begin
-      Result.OutputSuffix := Copy(Arg, 10, Length(Arg) - 9);
-      SuffixGiven := True;
-      { An empty suffix would name the input file itself as the output.
-        Overwriting originals is what --in-place is for: it says so on
-        the command line, and only rewrites files that change. }
-      if Result.OutputSuffix = '' then
-      begin
-        WriteLn('--suffix= needs some text; to sort files in place, use --in-place '
-          + 'instead -- run "pasmembersort --help" for usage.');
-        Halt(1);
-      end;
-    end
-    else if Copy(Arg, 1, 10) = '--threads=' then
-      Result.MaxThreads := StrToIntDef(string(Copy(Arg, 11, Length(Arg) - 10)), Result.MaxThreads)
-    else if Copy(Arg, 1, 2) = '--' then
-    begin
-      WriteLn(UTF8Encode('Unknown option "' + Arg + '" -- run "pasmembersort --help" for usage.'));
-      Halt(1);
-    end
-    else
-    begin
-      SetLength(RawArgs, RawN + 1);
-      RawArgs[RawN] := Arg;
-      Inc(RawN);
-    end;
-  end;
-  if Result.MaxThreads < 1 then
-    Result.MaxThreads := 1;
-  if Result.InPlace and SuffixGiven then
-  begin
-    WriteLn('--in-place and --suffix cannot be used together: --in-place writes back '
-      + 'to the input file itself -- run "pasmembersort --help" for usage.');
-    Halt(1);
-  end;
-  { Class groups are only ordered when --sync-impl gathers them; on its
-    own the option changes nothing, so say so rather than ignore it. }
-  if ImplClassOrderGiven and not Result.SyncImpl then
-    WriteLn('Note: --impl-class-order has no effect without --sync-impl -- ignored.');
-  { Wildcard expansion happens after every flag is parsed (so --suffix
-    and --recursive apply regardless of where they appear on the line)
-    and after all raw positional arguments are collected, so N below
-    only ever grows. }
-  N := 0;
-  SeenFiles := TStringList.Create;
-  try
-    { Keys are already case-folded where needed, so compare exactly. }
-    SeenFiles.CaseSensitive := True;
-    SeenFiles.Sorted := True;
-    for I := 0 to RawN - 1 do
-    begin
-      if HasWildcard(RawArgs[I]) then
-        ExpandWildcardArg(RawArgs[I], Result.OutputSuffix, Recursive, AInputFiles, N)
-      else
-        { A plain filename (no wildcard characters) is always passed
-          through as-is, even if it does not exist -- that failure
-          surfaces later as a normal per-file read error, exactly as it
-          always has, rather than being treated as a zero-match wildcard
-          pattern here. }
-        AddInputFile(RawArgs[I], AInputFiles, N);
-    end;
-  finally
-    FreeAndNil(SeenFiles);
-  end;
-  { AddInputFile grows the array by doubling; trim the spare capacity. }
-  SetLength(AInputFiles, N);
-end;
-
 procedure PrintLog(const ALog: TProcessLogArray);
 var
   I: Integer = 0;
@@ -722,6 +601,13 @@ begin
   WriteLn('  --suffix=TEXT         Output filename suffix (default: _sorted).');
   WriteLn('  --in-place            Overwrite each input file with its sorted version');
   WriteLn('                        (only files that change). Not with --suffix.');
+  WriteLn('  --jcf                 After sorting, format with the Jedi Code Formatter (jcf,');
+  WriteLn('                        installed separately). Checked like the sorting: a');
+  WriteLn('                        result that is not the same code is not used.');
+  WriteLn('  --jcf-settings=FILE   JCF settings file (default: jcfsettings.cfg in the');
+  WriteLn('                        current directory). Turns on --jcf.');
+  WriteLn('  --jcf-program=FILE    The jcf program (default: found on the PATH). Turns on');
+  WriteLn('                        --jcf.');
   WriteLn('  --threads=N           Max files sorted in parallel (default: 4).');
   WriteLn('  --version             Show the version and a short license notice, and exit.');
   WriteLn('  --license             Show the full copyright and license notice, and exit.');
@@ -734,6 +620,8 @@ begin
   WriteLn('  pasmembersort --sync-impl *.pas          Write *_sorted.pas files.');
   WriteLn('  pasmembersort --sync-impl --in-place uMain.pas');
   WriteLn('                                           Sort uMain.pas itself.');
+  WriteLn('  pasmembersort --in-place --jcf-settings=my.cfg *.pas');
+  WriteLn('                                           Sort and format every unit here.');
   WriteLn('  pasmembersort -r --dry-run "src/*.pas"   Whole source tree, preview only.');
   WriteLn('');
   WriteLn('Exit code: 0 on success, 1 if any file failed or the arguments were invalid.');
@@ -809,6 +697,157 @@ begin
   if Omitted > 0 then
     SB.Append(' ... (+' + UnicodeString(IntToStr(Omitted)) + ' more file arguments)');
   Result := UnicodeString(SB.ToString);
+end;
+
+{ What follows the first APrefixLength characters of AArg ("--name=").
+  Stops the run if that is nothing. }
+function RequiredValue(const AArg: UnicodeString; APrefixLength: Integer): UnicodeString;
+begin
+  Result := Copy(AArg, APrefixLength + 1, Length(AArg) - APrefixLength);
+  if Result <> '' then
+    Exit;
+  WriteLn(UTF8Encode(AArg + ' needs a file name -- run "pasmembersort --help" for usage.'));
+  Halt(1);
+end;
+
+function ParseOptions(out AInputFiles: TStringArray): TSortOptions;
+var
+  I: Integer = 0;
+  Arg: UnicodeString = '';
+  N: Integer = 0;
+  RawArgs: TStringArray;
+  RawN: Integer = 0;
+  Recursive: Boolean = False;
+  SuffixGiven: Boolean = False;
+  ImplClassOrderGiven: Boolean = False;
+begin
+  Result := DefaultSortOptions;
+  AInputFiles := Default(TStringArray);
+  RawArgs := Default(TStringArray);
+  RawN := 0;
+  for I := 1 to ParamCount do
+  begin
+    Arg := UnicodeString(ParamStr(I));
+    if IsHelpArg(Arg) then
+    begin
+      { Help wins over everything else on the line: print it and stop,
+        without touching any file. }
+      PrintUsage;
+      Halt(0);
+    end
+    else if Arg = '--version' then
+    begin
+      PrintVersion;
+      Halt(0);
+    end
+    else if Arg = '--license' then
+    begin
+      PrintLicense;
+      Halt(0);
+    end
+    else if (Arg = '--recursive') or (Arg = '-r') then
+      Recursive := True
+    else if Arg = '--flatten-regions' then
+      Result.FlattenRegions := True
+    else if Arg = '--dry-run' then
+      Result.DryRun := True
+    else if Arg = '--diff' then
+      Result.ShowDiff := True
+    else if Arg = '--sync-impl' then
+      Result.SyncImpl := True
+    else if Arg = '--sort-record-fields' then
+      Result.SortRecordFields := True
+    else if Arg = '--impl-class-order=interface' then
+    begin
+      Result.ImplClassOrder := icoInterface;
+      ImplClassOrderGiven := True;
+    end
+    else if Arg = '--impl-class-order=appearance' then
+    begin
+      Result.ImplClassOrder := icoAppearance;
+      ImplClassOrderGiven := True;
+    end
+    else if Arg = '--in-place' then
+      Result.InPlace := True
+    else if Copy(Arg, 1, 9) = '--suffix=' then
+    begin
+      Result.OutputSuffix := Copy(Arg, 10, Length(Arg) - 9);
+      SuffixGiven := True;
+      { An empty suffix would name the input file itself as the output.
+        Overwriting originals is what --in-place is for: it says so on
+        the command line, and only rewrites files that change. }
+      if Result.OutputSuffix = '' then
+      begin
+        WriteLn('--suffix= needs some text; to sort files in place, use --in-place '
+          + 'instead -- run "pasmembersort --help" for usage.');
+        Halt(1);
+      end;
+    end
+    else if Arg = '--jcf' then
+      Result.Jcf := True
+    else if Copy(Arg, 1, 15) = '--jcf-settings=' then
+    begin
+      Result.Jcf := True;
+      Result.JcfSettings := RequiredValue(Arg, 15);
+    end
+    else if Copy(Arg, 1, 14) = '--jcf-program=' then
+    begin
+      Result.Jcf := True;
+      Result.JcfProgram := RequiredValue(Arg, 14);
+    end
+    else if Copy(Arg, 1, 10) = '--threads=' then
+      Result.MaxThreads := StrToIntDef(string(Copy(Arg, 11, Length(Arg) - 10)), Result.MaxThreads)
+    else if Copy(Arg, 1, 2) = '--' then
+    begin
+      WriteLn(UTF8Encode('Unknown option "' + Arg + '" -- run "pasmembersort --help" for usage.'));
+      Halt(1);
+    end
+    else
+    begin
+      SetLength(RawArgs, RawN + 1);
+      RawArgs[RawN] := Arg;
+      Inc(RawN);
+    end;
+  end;
+  if Result.MaxThreads < 1 then
+    Result.MaxThreads := 1;
+  if Result.InPlace and SuffixGiven then
+  begin
+    WriteLn('--in-place and --suffix cannot be used together: --in-place writes back '
+      + 'to the input file itself -- run "pasmembersort --help" for usage.');
+    Halt(1);
+  end;
+  { Class groups are only ordered when --sync-impl gathers them; on its
+    own the option changes nothing, so say so rather than ignore it. }
+  if ImplClassOrderGiven and not Result.SyncImpl then
+    WriteLn('Note: --impl-class-order has no effect without --sync-impl -- ignored.');
+  { Wildcard expansion happens after every flag is parsed (so --suffix
+    and --recursive apply regardless of where they appear on the line)
+    and after all raw positional arguments are collected, so N below
+    only ever grows. }
+  N := 0;
+  SeenFiles := TStringList.Create;
+  try
+    { Keys are already case-folded where needed, so compare exactly. }
+    SeenFiles.CaseSensitive := True;
+    SeenFiles.Sorted := True;
+    for I := 0 to RawN - 1 do
+    begin
+      if HasWildcard(RawArgs[I]) then
+        ExpandWildcardArg(RawArgs[I], Result.OutputSuffix, Recursive, AInputFiles, N)
+      else
+        { A plain filename (no wildcard characters) is always passed
+          through as-is, even if it does not exist -- that failure
+          surfaces later as a normal per-file read error, exactly as it
+          always has, rather than being treated as a zero-match wildcard
+          pattern here. }
+        AddInputFile(RawArgs[I], AInputFiles, N);
+    end;
+  finally
+    FreeAndNil(SeenFiles);
+  end;
+  { AddInputFile grows the array by doubling; trim the spare capacity. }
+  SetLength(AInputFiles, N);
 end;
 
 { The current local time with its offset from UTC:

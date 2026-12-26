@@ -20,6 +20,9 @@
   then takes the original's place, so a failed write (a full disk, say)
   can never leave the original half-written.
 
+  With --jcf, the sorted text is then formatted by the Jedi Code
+  Formatter (uJcfFormatter), see TFileJob.FormatSorted.
+
   Before anything is written, every result is checked twice:
     1. uVerify confirms the output holds exactly the same tokens as the
        input (a pure rearrangement: nothing lost, nothing duplicated).
@@ -36,9 +39,13 @@ interface
 
 uses
   Classes, SysUtils, uSortTypes, uFileEncoding, uPasLexer, uPasMemberParser, uMemberSorter,
-  uImplSorter, uSourceRewriter, uVerify;
+  uImplSorter, uSourceRewriter, uVerify, uJcfFormatter;
 
 type
+  { What --jcf did for a file: not asked for, done, or not possible (the
+    log says why; the file is then sorted only). }
+  TFormatState = (fsNone, fsFormatted, fsFailed);
+
   TProcessStats = record
     TypeBlocksSorted: Integer;
     TypeBlocksSkipped: Integer;
@@ -63,6 +70,7 @@ type
     { 0 while the job is pending or running, 1 once it is finished;
       only ever accessed atomically (see MarkDone and GetDone). }
     FDone: LongInt;
+    FFormatState: TFormatState;
     FImplRoutinesGathered: Integer;
     FImplRunsSorted: Integer;
     FInputFile: UnicodeString;
@@ -74,6 +82,19 @@ type
     FTypeBlocksSorted: Integer;
     FWouldChange: Boolean;
     FWritten: Boolean;
+    { --jcf: formats ASorted, the sorted text of ASource, in AText.
+      Returns False, leaving AText alone, if that cannot be done.
+
+      JCF run again on its own output often changes it again, and on
+      about one unit in seven it goes back and forth between two layouts
+      for ever. Formatting can also change what sorting sees. So sorting
+      and formatting are repeated until a result comes back that was seen
+      before: the only one in the round from there on when they have
+      settled, else one of a few, of which the first in plain character
+      order is taken. Either way the next run on that result ends up at
+      the same one, so a file is not rewritten each time. }
+    function FormatSorted(const ASource, ASorted: UnicodeString;
+      const AInfo: TFileEncodingInfo; var AText: UnicodeString): Boolean;
     function GetDone: Boolean;
 
   public
@@ -97,6 +118,7 @@ type
     { True once the job has finished (successfully or not) and no pool
       thread will touch it again. Safe to poll from any thread. }
     property Done: Boolean read GetDone;
+    property FormatState: TFormatState read FFormatState;
     property ImplRoutinesGathered: Integer read FImplRoutinesGathered;
     property ImplRunsSorted: Integer read FImplRunsSorted;
     property InputFile: UnicodeString read FInputFile;
@@ -171,6 +193,9 @@ const
     it the diff would be both slow and far too long to read, so a
     one-line summary is shown. }
   MaxDiffCells = Int64(500000000);
+  { Most rounds of sorting and formatting tried with --jcf. Two or three
+    settle most units. }
+  MaxFormatRounds = 12;
 
 { Builds a minimal unified-style line diff between AOldLines and
   ANewLines. Output uses "+"/"-" line prefixes and a leading
@@ -412,12 +437,84 @@ begin
   FOutputFile := '';
   FTypeBlocksSorted := 0;
   FTypeBlocksSkipped := 0;
+  FFormatState := fsNone;
   FImplRunsSorted := 0;
   FImplRoutinesGathered := 0;
   FWouldChange := False;
   FWritten := False;
   FDiffText := '';
   FDone := 0;
+end;
+
+function TFileJob.FormatSorted(const ASource, ASorted: UnicodeString;
+  const AInfo: TFileEncodingInfo; var AText: UnicodeString): Boolean;
+var
+  Seen: TStringArray;
+  Current: UnicodeString = '';
+  Formatted: UnicodeString = '';
+  Problem: UnicodeString = '';
+  Round: Integer = 0;
+  I: Integer = 0;
+  J: Integer = 0;
+  Best: Integer = 0;
+  ScratchLog: TProcessLogArray;
+  ScratchStats: TProcessStats;
+begin
+  Result := False;
+  { What is comment and what is code is uncertain here (see
+    ProcessSource), so the result could not be checked. }
+  if HasImplicitNestedComment(ASource) then
+  begin
+    AddLogEntry(FLog, lkWarning, 'Not formatted either, for the same reason.');
+    Exit;
+  end;
+  ScratchLog := Default(TProcessLogArray);
+  ScratchStats := Default(TProcessStats);
+  Seen := Default(TStringArray);
+  SetLength(Seen, 1);
+  Seen[0] := ASource;
+  Current := ASorted;
+  for Round := 1 to MaxFormatRounds do
+  begin
+    if not FormatWithJcf(Current, FInputFile, AInfo, FOptions, Formatted, Problem) then
+    begin
+      AddLogEntry(FLog, lkWarning, 'Not formatted: JCF could not format it -- '
+        + Problem + '.');
+      Exit;
+    end;
+    if not VerifySameCode(Current, Formatted, Problem) then
+    begin
+      AddLogEntry(FLog, lkWarning, 'Not formatted: JCF changed more than the layout '
+        + '-- ' + Problem + '. This may be a setting that rewrites code, such as sorting the '
+        + 'uses clause or adding begin/end.');
+      Exit;
+    end;
+    for I := 0 to High(Seen) do
+      if Seen[I] = Formatted then
+      begin
+        Best := I;
+        for J := I + 1 to High(Seen) do
+          if Seen[J] < Seen[Best] then
+            Best := J;
+        AText := Seen[Best];
+        Result := True;
+        Exit;
+      end;
+    SetLength(Seen, Length(Seen) + 1);
+    Seen[High(Seen)] := Formatted;
+    Current := ProcessSource(Formatted, FOptions, ScratchLog, ScratchStats);
+    if (Current <> Formatted) and not VerifySameTokens(Formatted, Current, Problem) then
+    begin
+      AddLogEntry(FLog, lkWarning, 'Not formatted: sorting the formatted text failed '
+        + 'verification -- ' + Problem + '. Please report this as a bug.');
+      Exit;
+    end;
+  end;
+  AddLogEntry(FLog, lkWarning, 'JCF still changes the layout after '
+    + UnicodeString(IntToStr(MaxFormatRounds)) + ' rounds, so formatting this file again may '
+    + 'change it again.');
+  AText := Formatted;
+  Result := True;
 end;
 
 function TFileJob.GetDone: Boolean;
@@ -465,12 +562,11 @@ begin
     FTypeBlocksSkipped := Stats.TypeBlocksSkipped;
     FImplRunsSorted := Stats.ImplGroupsReordered;
     FImplRoutinesGathered := Stats.ImplRoutinesGathered;
-    FWouldChange := NewSource <> Source;
     if FOptions.InPlace then
       FOutputFile := FInputFile
     else
       FOutputFile := BuildOutputFileName(FInputFile, FOptions.OutputSuffix);
-    if FWouldChange then
+    if NewSource <> Source then
     begin
       if not VerifySameTokens(Source, NewSource, Problem) then
       begin
@@ -485,6 +581,14 @@ begin
           + '(the result is not stable); the first result was still verified as a pure '
           + 'rearrangement and written. Please report this.');
     end;
+    if FOptions.Jcf then
+    begin
+      if FormatSorted(Source, NewSource, EncInfo, NewSource) then
+        FFormatState := fsFormatted
+      else
+        FFormatState := fsFailed;
+    end;
+    FWouldChange := NewSource <> Source;
     if FOptions.ShowDiff and FWouldChange then
       FDiffText := BuildUnifiedDiff(FInputFile, SplitLines(Source), SplitLines(NewSource));
     { --dry-run (and, implicitly, --diff, which is only useful as a

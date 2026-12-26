@@ -65,10 +65,25 @@ function ReadSourceFile(const AFileName: UnicodeString;
 procedure WriteSourceFile(const AFileName: UnicodeString; const AContent: UnicodeString;
   const AInfo: TFileEncodingInfo);
 
+{ Hold this while starting another program, from any thread; no
+  WriteSourceFile has a file open meanwhile. On Unix a new process
+  inherits every open file together with the lock a file being written
+  has, and would keep that file locked for as long as it runs. }
+procedure BlockFileWrites;
+procedure UnblockFileWrites;
+
 implementation
 
 uses
   uSmart;
+
+var
+  FileWriteLock: TRTLCriticalSection;
+
+procedure BlockFileWrites;
+begin
+  EnterCriticalSection(FileWriteLock);
+end;
 
 { One character per byte, U+0000..U+00FF: the exact inverse of
   EncodeLegacy8Bit, whatever code page the bytes were meant in. }
@@ -454,6 +469,11 @@ begin
   Result := NormalizeToLF(DecodedText);
 end;
 
+procedure UnblockFileWrites;
+begin
+  LeaveCriticalSection(FileWriteLock);
+end;
+
 procedure WriteSourceFile(const AFileName: UnicodeString; const AContent: UnicodeString;
   const AInfo: TFileEncodingInfo);
 var
@@ -509,11 +529,25 @@ begin
       BodyBytes := EncodeUtf8(OutText);
   end;
 
-  Stream := StreamOwner.Own(TFileStream.Create(string(UTF8Encode(AFileName)), fmCreate));
-  if Length(BomBytes) > 0 then
-    Stream.WriteBuffer(BomBytes[0], Length(BomBytes));
-  if Length(BodyBytes) > 0 then
-    Stream.WriteBuffer(BodyBytes[0], Length(BodyBytes));
+  BlockFileWrites;
+  try
+    Stream := StreamOwner.Own(TFileStream.Create(string(UTF8Encode(AFileName)), fmCreate));
+    if Length(BomBytes) > 0 then
+      Stream.WriteBuffer(BomBytes[0], Length(BomBytes));
+    if Length(BodyBytes) > 0 then
+      Stream.WriteBuffer(BodyBytes[0], Length(BodyBytes));
+  finally
+    { Closed here, not at the end of the routine: the file must not be
+      open once writes are unblocked. }
+    StreamOwner.FreeInstance;
+    UnblockFileWrites;
+  end;
 end;
+
+initialization
+  InitCriticalSection(FileWriteLock);
+
+finalization
+  DoneCriticalSection(FileWriteLock);
 
 end.

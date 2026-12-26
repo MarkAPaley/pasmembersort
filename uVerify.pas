@@ -14,7 +14,11 @@
       one when a type is sorted;
     * $REGION/$ENDREGION markers inside type bodies, which are
       re-emitted (once per region, in normalized form) when a type is
-      sorted. }
+      sorted.
+
+  With --jcf there is a second check, VerifySameCode, on what the
+  formatter did to the sorted text. A formatter moves nothing, so there
+  the tokens must also be in the same order. }
 unit uVerify;
 
 {$mode objfpc}{$H+}{$J-}
@@ -28,6 +32,15 @@ uses
   (apart from the exclusions above). Otherwise returns False and
   describes the first difference in AProblem. }
 function VerifySameTokens(const AOld, ANew: UnicodeString; out AProblem: UnicodeString): Boolean;
+
+{ Returns True if ANew is AOld merely laid out differently: the same
+  tokens in the same order. Allowed to differ, since they change nothing
+  the compiler sees, are what the Jedi Code Formatter normally changes:
+  white space and line breaks (inside comments too), the letter case of
+  words outside strings and comments, comments with nothing in them, and
+  a semicolon just before an "end". Otherwise returns False and describes
+  the first difference in AProblem. }
+function VerifySameCode(const AOld, ANew: UnicodeString; out AProblem: UnicodeString): Boolean;
 
 implementation
 
@@ -153,6 +166,21 @@ end;
 function CollectTokens(const S: UnicodeString): TStringArray;
 begin
   Result := CollectTokensEx(S, nil);
+end;
+
+{ True for the operators written with two characters, which a space in
+  the middle would break. }
+function IsTwoCharOperator(A, B: WideChar): Boolean;
+begin
+  case B of
+    '=': Result := (A = ':') or (A = '<') or (A = '>') or (A = '+') or (A = '-') or (A = '*')
+        or (A = '/');
+    '>': Result := A = '<';
+    '.': Result := A = '.';
+    '*': Result := A = '*';
+  else
+    Result := False;
+  end;
 end;
 
 { Ordinal (binary) comparison -- never locale-dependent. }
@@ -300,6 +328,128 @@ begin
   AProblem := 'the token "' + ShortToken(Tok) + '" occurs '
     + UnicodeString(IntToStr(CountOf(OldT, I, Tok))) + ' time(s) in the original but '
     + UnicodeString(IntToStr(CountOf(NewT, J, Tok))) + ' time(s) in the sorted output';
+end;
+
+{ AText without its white space. }
+function WithoutSpaces(const AText: UnicodeString): UnicodeString;
+var
+  I: Integer = 0;
+  N: Integer = 0;
+begin
+  Result := '';
+  SetLength(Result, Length(AText));
+  for I := 1 to Length(AText) do
+    if AText[I] > ' ' then
+    begin
+      Inc(N);
+      Result[N] := AText[I];
+    end;
+  SetLength(Result, N);
+end;
+
+{ S's tokens in source order, reduced to what VerifySameCode compares. }
+function CollectCode(const S: UnicodeString): TStringArray;
+var
+  Segments: TSourceSegmentArray;
+  Tokens: TStringArray;
+  { Whether each token is code, as opposed to a comment or directive. }
+  IsCode: array of Boolean;
+  Count: Integer = 0;
+  Kept: Integer = 0;
+  I: Integer = 0;
+  P: Integer = 0;
+  Q: Integer = 0;
+  Text: UnicodeString = '';
+  BeforeEnd: Boolean = False;
+
+  procedure Add(const AToken: UnicodeString; AIsCode: Boolean);
+  begin
+    AddToken(Tokens, Count, AToken);
+    if Length(IsCode) < Length(Tokens) then
+      SetLength(IsCode, Length(Tokens));
+    IsCode[Count - 1] := AIsCode;
+  end;
+
+begin
+  Tokens := Default(TStringArray);
+  IsCode := nil;
+  Segments := TokenizeSegments(S);
+  for I := 0 to High(Segments) do
+  begin
+    Text := Copy(S, Segments[I].StartPos, Segments[I].EndPos - Segments[I].StartPos + 1);
+    case Segments[I].Kind of
+      skLineComment, skBlockComment:
+        begin
+          Text := WithoutSpaces(Text);
+          if (Text <> '//') and (Text <> '{}') and (Text <> '(**)') then
+            Add(Text, False);
+        end;
+      skDirective:
+        Add(WithoutSpaces(Text), False);
+      skStringLiteral:
+        Add(Text, True);
+      skCode:
+        begin
+          P := 1;
+          while P <= Length(Text) do
+          begin
+            Q := P;
+            Inc(P);
+            if Text[Q] <= ' ' then
+              Continue;
+            if IsIdentChar(Text[Q]) then
+              while (P <= Length(Text)) and IsIdentChar(Text[P]) do
+                Inc(P)
+            else if (P <= Length(Text)) and IsTwoCharOperator(Text[Q], Text[P]) then
+              Inc(P);
+            Add(AsciiUpper(Copy(Text, Q, P - Q)), True);
+          end;
+        end;
+    end;
+  end;
+  { Drop each semicolon whose next code token is "end": working back
+    from the last token, so what follows is already known. }
+  Kept := Count;
+  for I := Count - 1 downto 0 do
+  begin
+    if IsCode[I] then
+    begin
+      if BeforeEnd and (Tokens[I] = ';') then
+        Continue;
+      BeforeEnd := Tokens[I] = 'END';
+    end;
+    Dec(Kept);
+    Tokens[Kept] := Tokens[I];
+  end;
+  Result := Copy(Tokens, Kept, Count - Kept);
+end;
+
+function VerifySameCode(const AOld, ANew: UnicodeString; out AProblem: UnicodeString): Boolean;
+var
+  OldT: TStringArray;
+  NewT: TStringArray;
+  I: Integer = 0;
+
+  function TokenAt(const A: TStringArray): UnicodeString;
+  begin
+    if I <= High(A) then
+      Result := '"' + ShortToken(A[I]) + '"'
+    else
+      Result := 'the end of the file';
+  end;
+
+begin
+  AProblem := '';
+  OldT := CollectCode(AOld);
+  NewT := CollectCode(ANew);
+  while (I <= High(OldT)) and (I <= High(NewT)) and (OldT[I] = NewT[I]) do
+    Inc(I);
+  Result := (I > High(OldT)) and (I > High(NewT));
+  if Result then
+    Exit;
+  AProblem := TokenAt(OldT) + ' became ' + TokenAt(NewT);
+  if (I > 0) and (I <= Length(OldT)) then
+    AProblem := AProblem + ' after "' + ShortToken(OldT[I - 1]) + '"';
 end;
 
 end.

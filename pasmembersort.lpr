@@ -17,7 +17,7 @@ program pasmembersort;
 
 uses
   {$IFDEF UNIX}cthreads, cwstring,{$ENDIF}
-  Classes, SysUtils, uSortTypes, uFileWorker, uCommandLine;
+  Classes, SysUtils, uSortTypes, uFileWorker, uJcfFormatter, uCommandLine;
 
 const
   { How long the report may wait on one file before saying, once, which
@@ -42,6 +42,9 @@ var
   TotalImplRuns: Integer = 0;
   TotalWouldChange: Integer = 0;
   TotalGathered: Integer = 0;
+  TotalFormatted: Integer = 0;
+  TotalNotFormatted: Integer = 0;
+  JcfProblem: UnicodeString = '';
   ActionWord: string = '';
   WaitStart: QWord = 0;
   StillWorkingShown: Boolean = False;
@@ -52,8 +55,37 @@ function Counts(AJob: TFileJob; ADryRun: Boolean): string;
 begin
   Result := JobCountsText(AJob.TypeBlocksSorted, AJob.TypeBlocksSkipped,
     AJob.ImplRunsSorted, AJob.ImplRoutinesGathered, ADryRun);
+  if AJob.FormatState <> fsNone then
+  begin
+    if Result <> '' then
+      Result := Result + ', ';
+    if AJob.FormatState = fsFormatted then
+      Result := Result + 'formatted'
+    else
+      Result := Result + 'not formatted';
+  end;
   if Result <> '' then
     Result := ' (' + Result + ')';
+end;
+
+{ What a file that needed nothing already was. }
+function AlreadyText(AJob: TFileJob): string;
+begin
+  Result := 'already sorted';
+  if AJob.FormatState = fsFormatted then
+    Result := Result + ' and formatted';
+end;
+
+{ The --jcf part of the closing "Done:" line; '' without --jcf.
+  JcfProblem is only set here when JCF could not be used. }
+function FormatTotals: string;
+begin
+  Result := '';
+  if Options.Jcf then
+    Result := Format(' %d formatted, %d could not be formatted.',
+      [TotalFormatted, TotalNotFormatted])
+  else if JcfProblem <> '' then
+    Result := ' Not formatted: see the note at the start.';
 end;
 
 { Prints one finished job's result line and log, and adds its counts to
@@ -73,7 +105,8 @@ begin
         WriteWrapped(UTF8Encode(string(AJob.InputFile)) + ': ' + ActionWord
           + Counts(AJob, True), ResultIndent)
       else
-        WriteWrapped(UTF8Encode(string(AJob.InputFile)) + ': already sorted, no change', ResultIndent);
+        WriteWrapped(UTF8Encode(string(AJob.InputFile)) + ': ' + AlreadyText(AJob) + ', no change',
+          ResultIndent);
       if Options.ShowDiff and AJob.WouldChange then
         WriteLn(UTF8Encode(string(AJob.DiffText)));
     end
@@ -83,7 +116,8 @@ begin
         WriteWrapped(UTF8Encode(string(AJob.InputFile)) + ': sorted in place'
           + Counts(AJob, False), ResultIndent)
       else
-        WriteWrapped(UTF8Encode(string(AJob.InputFile)) + ': already sorted, not rewritten', ResultIndent);
+        WriteWrapped(UTF8Encode(string(AJob.InputFile)) + ': ' + AlreadyText(AJob)
+          + ', not rewritten', ResultIndent);
     end
     else
     begin
@@ -99,6 +133,10 @@ begin
     Inc(TotalGathered, AJob.ImplRoutinesGathered);
     if AJob.WouldChange then
       Inc(TotalWouldChange);
+    if AJob.FormatState = fsFormatted then
+      Inc(TotalFormatted)
+    else if AJob.FormatState = fsFailed then
+      Inc(TotalNotFormatted);
   end
   else
   begin
@@ -143,6 +181,22 @@ begin
   begin
     WriteLn('No input files to sort -- run "pasmembersort --help" for usage.');
     Halt(1);
+  end;
+
+  if Options.Jcf then
+  begin
+    if CheckJcf(Options, JcfProblem) then
+    begin
+      WriteLn(UTF8Encode(string('JCF:       ' + Options.JcfProgram)));
+      WriteLn(UTF8Encode(string('Settings:  ' + Options.JcfSettings)));
+    end
+    else
+    begin
+      { The files can still be sorted. }
+      Options.Jcf := False;
+      WriteWrapped(UTF8Encode(string('Note: sorting only, not formatting -- ' + JcfProblem + '.')), 6);
+    end;
+    WriteLn('');
   end;
 
   { --diff implies --dry-run behavior at the file-writing level (see
@@ -206,11 +260,13 @@ begin
   if Options.DryRun or Options.ShowDiff then
     WriteWrapped(Format('Done: %d file(s), %d would change, %d type(s), '
       + '%d implementation run(s), %d routine(s) gathered, %d failed.',
-      [Length(InputFiles), TotalWouldChange, TotalSorted, TotalImplRuns, TotalGathered, TotalFailed]), 6)
+      [Length(InputFiles), TotalWouldChange, TotalSorted, TotalImplRuns, TotalGathered, TotalFailed])
+      + FormatTotals, 6)
   else
     WriteWrapped(Format('Done: %d file(s), %d type(s) sorted, %d left unchanged, '
       + '%d implementation run(s) sorted, %d routine(s) gathered, %d failed.',
-      [Length(InputFiles), TotalSorted, TotalSkipped, TotalImplRuns, TotalGathered, TotalFailed]), 6);
+      [Length(InputFiles), TotalSorted, TotalSkipped, TotalImplRuns, TotalGathered, TotalFailed])
+      + FormatTotals, 6);
   PrintRunFooter;
 
   if TotalFailed > 0 then

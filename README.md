@@ -249,6 +249,12 @@ Options:
                          Must not be empty -- see --in-place.
   --in-place             Write each result back over its input file
                          (only files that change). Not with --suffix.
+  --jcf                  After sorting, format each file with the Jedi Code
+                         Formatter (see "Formatting with JCF" below).
+  --jcf-settings=FILE    JCF settings file (default: jcfsettings.cfg in the
+                         current directory). Turns on --jcf.
+  --jcf-program=FILE     The jcf program (default: found on the PATH).
+                         Turns on --jcf.
   --threads=N            Max files sorted in parallel (default: 4).
   --dry-run              Report what would change; write nothing.
   --diff                 Like --dry-run, and also print a diff per file
@@ -373,6 +379,48 @@ There is no undo: commit to version control (or keep a copy) first. And
 as with any sorting, rebuild cleanly afterwards (see
 [What sorting does change](#what-sorting-does-change)).
 
+## Formatting with JCF
+
+With `--jcf`, each file is also run through the
+[Jedi Code Formatter](https://gitlab.com/freepascal.org/lazarus/lazarus/-/tree/main/components/jcf2)
+after it is sorted, so sorting and formatting make one change instead of
+two. Name the settings file to hold several projects to one standard:
+
+```
+pasmembersort --sync-impl --in-place --jcf-settings="$HOME/pascal/house-style.jcf" *.pas
+```
+
+JCF is not part of pasmembersort. It needs JCF's *command-line* program,
+`jcf`, on the `PATH` or named with `--jcf-program=`. Lazarus comes with
+its source: build `components/jcf2/CommandLine/Lazarus/jcf.lpi`. The
+settings file is the one the JCF options in Lazarus save. With `--jcf`
+alone, `jcfsettings.cfg` in the current directory is used, as `jcf`
+itself does. If `jcf` is not found, or the settings file is missing or
+does not work, the files are sorted but not formatted: a note at the
+start says why, and the `Done:` line repeats that nothing was formatted.
+
+- **Formatting is checked too.** The formatted text must be the same
+  tokens in the same order. Only the things JCF normally changes may
+  differ: white space and line breaks, the letter case of words outside
+  strings and comments, empty comments (dropped), and a `;` before an
+  `end` (added). JCF settings that rewrite code -- sorting the `uses`
+  clause, adding `begin`/`end`, find and replace -- therefore do not work
+  here: a file they change is reported as not formatted.
+- **A file that cannot be formatted is still sorted.** JCF does not
+  understand all FPC syntax, and it is stopped if it takes over a minute,
+  as it can on megabytes of constant data. The file's result line then
+  says `not formatted`, a note says why, and the `Done:` line counts such
+  files. The exit code stays 0.
+- **Running it again changes nothing.** JCF by itself often changes its
+  own output when run a second time, and on some units goes back and
+  forth between two layouts for ever. pasmembersort repeats sorting and
+  formatting until the result settles, or always picks the same one of
+  the layouts JCF alternates between. If a file has not settled after 12
+  rounds, a note says so.
+- Line endings, encoding and byte-order mark stay as they were, whatever
+  the JCF settings say. `--dry-run` and `--diff` include the formatting.
+- JCF works on a copy in the temporary folder, never on your file.
+
 ## Using it from your editor or an AI agent
 
 pasmembersort is a plain command-line program, so it fits wherever you
@@ -460,6 +508,9 @@ Sorting only ever rearranges text, so before any file is written:
 2. **Stability check.** The whole pipeline is run again on its own
    output, which must come back unchanged. If it doesn't, the file is
    still written (nothing was lost) but a note asks you to report it.
+
+With `--jcf`, the formatted text gets a check of its own: see
+[Formatting with JCF](#formatting-with-jcf).
 
 The token check proves nothing was lost; it cannot prove the result
 compiles. That is what the rules below are for -- and what the test
@@ -849,7 +900,8 @@ uMemberSorter.pas        Applies the member ordering rules
 uImplSorter.pas          Plans implementation-section reordering
                          (default runs and --sync-impl gathering)
 uSourceRewriter.pas      Reassembles the final source text
-uVerify.pas              Token-multiset verification
+uVerify.pas              Token-multiset verification; same-code check for --jcf
+uJcfFormatter.pas        Runs the Jedi Code Formatter (--jcf)
 uFileEncoding.pas        BOM/encoding/line-ending detection and
                          preservation
 uFileWorker.pas          Per-file job, worker-thread pool and pipeline
@@ -876,8 +928,10 @@ a problem much quicker to track down.
 pasmembersort sends nothing anywhere: it makes no network connections
 and does not record your name. It reads only the files you name on the
 command line, writes only their sorted copies (or, with `--in-place`,
-the files themselves), and with `--dry-run` writes nothing at all. The
-full statement is in [`Privacy_Policy.txt`](Privacy_Policy.txt).
+the files themselves), and with `--dry-run` changes none of them. With
+`--jcf` it also runs the JCF program on this computer, on a temporary
+copy that is deleted afterwards. The full statement is in
+[`Privacy_Policy.txt`](Privacy_Policy.txt).
 
 ## License
 

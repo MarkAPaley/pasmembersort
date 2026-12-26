@@ -79,6 +79,9 @@
         <Filename Value="uImplSorter.pas"/>
       </Unit>
       <Unit>
+        <Filename Value="uJcfFormatter.pas"/>
+      </Unit>
+      <Unit>
         <Filename Value="uLicense.pas"/>
       </Unit>
       <Unit>
