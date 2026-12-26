@@ -24,7 +24,7 @@
 #     each download, for users to check it (sha256sum -c <file>);
 #   all but the MSIX are then moved into src/releases, replacing the
 #   previous version's files there (the MSIX stays here, for Partner
-#   Center);
+#   Center), and src/README.md is updated to name the new files;
 #   * appimagehub/pasmembersort, the one-line data file to submit to
 #     AppImageHub (a pull request adding it to the data/ folder of
 #     https://github.com/AppImage/appimage.github.io).
@@ -149,6 +149,48 @@ SCREENSHOTS="${SCREENSHOTS:-}"
 
 die() { printf '%s\n' "$@" >&2; exit 1; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
+
+# Puts the names of the release files $2... into README $1, each in place
+# of the same file's name from an earlier version (NAME-1.2.3.0-win64.zip).
+# Only file names are touched, and the version $README_VERSION in the "current
+# release" line and the bundleme.sh examples, so version numbers in ordinary
+# text, such as "before 1.0.10", stay as they are. Prints the changed
+# lines; with --dry-run, does only that.
+update_readme() {
+    local readme="$1" new f suffix ver='[0-9]+(\.[0-9]+)+'
+    local -a edits=(
+        -e "s/(The current release, \*\*)$ver(\*\*)/\1$README_VERSION\3/"
+        -e "s/(bundleme\.sh (--publish )?)$ver/\1$README_VERSION/"
+        -e "s/(commit -m \"Version )$ver\"/\1$README_VERSION\"/"
+    )
+    shift
+    [[ -f "$readme" ]] || { warn "$readme not found -- no version numbers updated."; return 0; }
+    for f in "$@"; do
+        suffix="$(sed -E "s/^pasmembersort-$ver(\+$ver)?//" <<< "$f")"
+        edits+=(-e "s/pasmembersort-$ver(\+$ver)?${suffix//./\\.}/$f/g")
+    done
+    grep -qE "pasmembersort-$ver" -- "$readme" \
+        || warn "$readme names no release files -- nothing to update there."
+    new="$(mktemp)"
+    sed -E "${edits[@]}" -- "$readme" > "$new" || { rm -f -- "$new"; die "Could not update $readme."; }
+    if cmp -s -- "$readme" "$new"; then
+        echo "$readme already names these files."
+    else
+        diff -- "$readme" "$new" | grep '^>' | cut -c1-110 || true
+        # Copied over, not moved: that keeps the file's permissions.
+        (( DRY )) || cat -- "$new" > "$readme"
+    fi
+    rm -f -- "$new"
+}
+
+# Warns about each release file README $1 names that is not in folder $2.
+check_readme() {
+    local f
+    [[ -f "$1" ]] || return 0
+    while IFS= read -r f; do
+        [[ -f "$2/$f" ]] || warn "$1 names $f, which is not in $2."
+    done < <(grep -oE 'pasmembersort-[0-9]+(\.[0-9]+)+[-+A-Za-z0-9_.]*[A-Za-z0-9]' -- "$1" | sort -u)
+}
 have() { command -v "$1" >/dev/null 2>&1; }
 
 # The version in a Windows executable's version resource: the binary
@@ -887,6 +929,10 @@ if (( BUILD )); then
              "$APP_NAME-$BUILD_VERSION-win64.msix and" \
              "$APP_NAME-$BUILD_VERSION-SHA256SUMS.txt"
         echo "  * move all but the MSIX into src/releases, removing other versions' downloads there"
+        echo "  * update src/README.md:"
+        README_VERSION="$BUILD_VERSION" update_readme src/README.md \
+            "$APP_NAME-$BUILD_VERSION"-{x86_64.AppImage,x86_64.AppImage.zsync,win64.zip,setup-win64.exe,SHA256SUMS.txt} \
+            | sed 's/^/      /'
         exit 0
     fi
 
@@ -965,6 +1011,7 @@ if (( DRY )); then
     fi
     echo "  * $APP_NAME-$DRY_V-SHA256SUMS.txt"
     echo "  * move all but the MSIX into ${RELEASES:-src/releases}, removing other versions' downloads there"
+    echo "  * update the version numbers in README.md"
     exit 0
 fi
 
@@ -1376,6 +1423,10 @@ if [[ -n "$RELEASES" ]]; then
     (cd "$RELEASES" && sha256sum --quiet -c "$(basename -- "$SUMS")" --ignore-missing) \
         || die "The files moved into $RELEASES do not match $(basename -- "$SUMS")."
     echo
+    echo "===== Updating $RELEASES/../README.md ====="
+    README_VERSION="$VERSION" update_readme "$RELEASES/../README.md" "${KEEP[@]}"
+    check_readme "$RELEASES/../README.md" "$RELEASES"
+    echo
 else
     warn "No src/releases folder found -- the downloads stay here."
     MOVED=("$APPIMAGE" ${ZSYNC:+"$ZSYNC"} ${WINZIP:+"$WINZIP"} ${SETUP_EXE:+"$SETUP_EXE"} "$SUMS")
@@ -1388,7 +1439,7 @@ for F in "${MOVED[@]}" ${MSIX:+"$MSIX"} "appimagehub/$APP_NAME"; do
 done
 echo
 echo "Next:"
-echo "  1. Update the version in src/README.md, then commit src/releases and push:"
+echo "  1. Look over the changes in src/README.md, then commit src/releases and push:"
 echo "       git -C src add -A releases pasmembersort.lpi pasmembersort.res README.md '*.pas' '*.lpr'"
 echo "  2. bash src/bundleme.sh --publish $VERSION   (try --dry-run first)"
 [[ -z "${MSIX:-}" || ! -f "${MSIX:-}" ]] || \

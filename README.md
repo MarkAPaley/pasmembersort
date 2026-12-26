@@ -205,7 +205,8 @@ bash src/bundleme.sh --publish 1.0.11.0          # create the GitLab release
   report that version. It then makes the AppImage and its `.zsync`, the
   Windows zip, the MSIX for the Microsoft Store and the checksum file,
   and moves all but the MSIX into `releases/`, replacing the previous
-  version's files. The version must end in `.0` and be higher than the
+  version's files, and puts the new file names and version into this
+  README. The version must end in `.0` and be higher than the
   last one sent to the Store. `--nobuild` packages what is already
   built instead.
 - **Publish** (`--publish VERSION`, after the commit is pushed): tags
