@@ -10,6 +10,8 @@ The App does not make any changes to your original files, unless you include the
 
 If you include the --dry-run switch, then zero files are changed or added.
 
+If you include the --jcf switch (or --jcf-settings or --jcf-program), then the App also runs the Jedi Code Formatter (jcf), a separate program that you have installed on your computer, to format the sorted files. The App gives it a temporary copy of each file, in your computer's temporary folder, and deletes that copy afterwards. This happens with --dry-run too. The jcf program is not part of the App. Without these switches, the App never runs it.
+
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
 OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
 MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.

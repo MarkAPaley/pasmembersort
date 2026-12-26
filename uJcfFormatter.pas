@@ -263,9 +263,11 @@ begin
   AProblem := '';
   Result := False;
   { UTF-8 with a BOM is read correctly by every JCF version. Legacy
-    8-bit text goes through as the bytes it is. }
+    8-bit text goes through as the bytes it is. Lines end in CRLF: on
+    Windows JCF indents some comments and directives wrongly after a
+    plain LF, while on Linux it reads both the same way. }
   TempInfo := AInfo;
-  TempInfo.Eol := eolLF;
+  TempInfo.Eol := eolCRLF;
   if AInfo.Legacy8Bit then
     TempInfo.Bom := bomNone
   else
